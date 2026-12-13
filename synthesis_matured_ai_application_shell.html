@@ -1,0 +1,2361 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SYNTHESIS // Adaptive AI Application Shell</title>
+
+  <!-- Google Fonts: Space Grotesk (Architectural Headlines), Inter (UI Body), JetBrains Mono (Telemetry/Indices) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@300;400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            display: ['"Space Grotesk"', 'sans-serif'],
+            sans: ['Inter', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            obsidian: '#06080B',
+            charcoal: '#0B0F14',
+            ivory: '#F4F6F8',
+            slateTech: '#7B8794',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Three.js r128 via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    /* ==========================================================================
+       DESIGN TOKENS & DYNAMIC THEME VARIABLES
+       ========================================================================== */
+    :root {
+      --accent: #38BDF8;
+      --accent-rgb: 56, 189, 248;
+      --bg-deep: #06080B;
+      --bg-panel: rgba(10, 14, 20, 0.58);
+      --bg-panel-solid: rgba(11, 15, 20, 0.88);
+      --border-hairline: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100%;
+      background-color: var(--bg-deep);
+      color: #F4F6F8;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+    }
+
+    /* ==========================================================================
+       WEBGL BACKGROUND & TACTILE ATMOSPHERE
+       ========================================================================== */
+    #bg-image-layer {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background-image: url('Artificial-Intelligence-MS_7-week-scaled.jpg');
+      background-size: cover;
+      background-position: right center;
+      background-repeat: no-repeat;
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    /* Subtle Readability Gradient: keeps right-side wireframe AI head sharp & vibrant */
+    .vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background: linear-gradient(
+        90deg,
+        rgba(6, 8, 18, 0.72) 0%,
+        rgba(8, 11, 24, 0.36) 44%,
+        rgba(8, 11, 24, 0.08) 76%,
+        rgba(6, 8, 18, 0.22) 100%
+      );
+    }
+
+    #webgl-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 2;
+      display: block;
+      outline: none;
+      background: transparent;
+    }
+
+    /* Ultra-subtle 35mm SVG Film Grain Overlay */
+    .film-grain {
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      opacity: 0.03;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+    }
+
+    /* ==========================================================================
+       FROSTED OBSIDIAN GLASS & ARCHITECTURAL SURFACES
+       ========================================================================== */
+    .glass-panel {
+      background: var(--bg-panel);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-hairline);
+      transition: border-color 0.35s var(--ease-out-expo), transform 0.35s var(--ease-out-expo), background-color 0.35s var(--ease-out-expo);
+    }
+
+    .glass-panel:hover {
+      border-color: rgba(255, 255, 255, 0.14);
+    }
+
+    .accent-text { color: var(--accent); }
+    .accent-bg { background-color: var(--accent); }
+    .accent-border { border-color: rgba(var(--accent-rgb), 0.45); }
+    .accent-soft-bg { background-color: rgba(var(--accent-rgb), 0.1); }
+    .accent-glow { box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.18); }
+
+    /* ==========================================================================
+       CUSTOM MAGNETIC RETICLE CURSOR (Desktop only)
+       ========================================================================== */
+    @media (pointer: fine) {
+      body.custom-cursor-active {
+        cursor: none;
+      }
+      body.custom-cursor-active a,
+      body.custom-cursor-active button,
+      body.custom-cursor-active input,
+      body.custom-cursor-active [role="button"] {
+        cursor: none;
+      }
+    }
+
+    #cursor-reticle {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 28px;
+      height: 28px;
+      margin-left: -14px;
+      margin-top: -14px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      border-radius: 9999px;
+      pointer-events: none;
+      z-index: 9999;
+      transition: width 0.25s var(--ease-out-expo), height 0.25s var(--ease-out-expo), margin 0.25s var(--ease-out-expo), border-color 0.25s ease, background-color 0.25s ease;
+      display: none;
+    }
+
+    #cursor-dot {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 4px;
+      height: 4px;
+      margin-left: -2px;
+      margin-top: -2px;
+      background-color: var(--accent);
+      border-radius: 9999px;
+      pointer-events: none;
+      z-index: 10000;
+      display: none;
+    }
+
+    #cursor-reticle.is-hovering {
+      width: 44px;
+      height: 44px;
+      margin-left: -22px;
+      margin-top: -22px;
+      border-color: var(--accent);
+      background-color: rgba(var(--accent-rgb), 0.08);
+    }
+
+    /* ==========================================================================
+       INSPECT 3D MODE TRANSITIONS
+       ========================================================================== */
+    .ui-layer {
+      transition: opacity 0.6s var(--ease-out-expo), transform 0.6s var(--ease-out-expo);
+    }
+
+    body.inspect-mode .ui-fade-target {
+      opacity: 0.12 !important;
+      pointer-events: none !important;
+      filter: blur(1px);
+    }
+
+    body.inspect-mode #webgl-canvas {
+      cursor: grab;
+    }
+
+    body.inspect-mode #webgl-canvas:active {
+      cursor: grabbing;
+    }
+
+    /* ==========================================================================
+       VIEW TRANSITIONS
+       ========================================================================== */
+    .spatial-view {
+      display: none;
+      opacity: 0;
+      transform: translateY(14px);
+      transition: opacity 0.55s var(--ease-out-expo), transform 0.55s var(--ease-out-expo);
+    }
+
+    .spatial-view.active {
+      display: block;
+    }
+
+    .spatial-view.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* ==========================================================================
+       CUSTOM RANGE SLIDERS & SCROLLBARS
+       ========================================================================== */
+    input[type="range"].tech-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 2px;
+      outline: none;
+    }
+
+    input[type="range"].tech-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: var(--accent);
+      border: 2px solid #06080B;
+      box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.6);
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+
+    input[type="range"].tech-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.25);
+    }
+
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.02);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(var(--accent-rgb), 0.45);
+    }
+
+    /* Pipeline Step Active Pulse */
+    @keyframes subtlePulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    .animate-pulse-subtle {
+      animation: subtlePulse 1.8s ease-in-out infinite;
+    }
+
+    /* Architecture Flow Highlight */
+    .arch-node.flow-active {
+      border-color: rgba(var(--accent-rgb), 0.65) !important;
+      background: rgba(var(--accent-rgb), 0.07) !important;
+    }
+  </style>
+</head>
+<body class="selection:bg-sky-500/30 selection:text-white">
+
+  <!-- ========================================================================
+       UPLOADED BACKGROUND IMAGE + TRANSPARENT 3D WEBGL CANVAS & OVERLAYS
+       ======================================================================== -->
+  <div id="bg-image-layer" aria-hidden="true"></div>
+  <div class="vignette" aria-hidden="true"></div>
+  <canvas id="webgl-canvas" aria-label="Interactive 3D AI Neural Background"></canvas>
+  <div class="film-grain" aria-hidden="true"></div>
+
+  <!-- Custom Magnetic Reticle Cursor -->
+  <div id="cursor-reticle" aria-hidden="true"></div>
+  <div id="cursor-dot" aria-hidden="true"></div>
+
+  <!-- Architectural 35mm Corner Registration Marks -->
+  <div class="fixed inset-4 sm:inset-6 pointer-events-none z-10 hidden sm:block" aria-hidden="true">
+    <div class="absolute top-0 left-0 w-3 h-3 border-t border-l border-white/20"></div>
+    <div class="absolute top-0 right-0 w-3 h-3 border-t border-r border-white/20"></div>
+    <div class="absolute bottom-0 left-0 w-3 h-3 border-b border-l border-white/20"></div>
+    <div class="absolute bottom-0 right-0 w-3 h-3 border-b border-r border-white/20"></div>
+  </div>
+
+  <!-- ========================================================================
+       TOP FLOATING HUD NAVIGATION BAR
+       ======================================================================== -->
+  <header class="fixed top-0 left-0 right-0 z-30 px-4 sm:px-8 py-3 sm:py-5 pointer-events-none">
+    <div class="max-w-7xl mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 sm:gap-3">
+
+      <!-- Left: Brand Identity -->
+      <div class="order-1 pointer-events-auto ui-layer ui-fade-target flex items-center gap-3">
+        <button onclick="switchView('overview')" class="group flex items-center gap-2.5 text-left focus:outline-none">
+          <div class="w-8 h-8 rounded-lg glass-panel flex items-center justify-center relative overflow-hidden">
+            <span class="w-2 h-2 rounded-full accent-bg shadow-[0_0_10px_var(--accent)]"></span>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span id="hud-brand-name" class="font-display font-semibold tracking-tight text-sm sm:text-base text-ivory">SYNTHESIS</span>
+              <span id="hud-version-tag" class="font-mono text-[10px] tracking-widest uppercase px-1.5 py-0.5 rounded bg-white/5 text-slateTech border border-white/10">V2.6</span>
+            </div>
+            <div id="hud-domain-sub" class="font-mono text-[10px] tracking-widest uppercase text-slateTech hidden sm:block">GENERAL AI SHELL</div>
+          </div>
+        </button>
+      </div>
+
+      <!-- Center: Floating Spatial View Pill Navigation -->
+      <nav class="order-3 md:order-2 w-full md:w-auto justify-center pointer-events-auto ui-layer ui-fade-target glass-panel rounded-full p-1 flex items-center gap-1" aria-label="Primary Views">
+        <button id="nav-overview" onclick="switchView('overview')" class="nav-pill px-2.5 sm:px-4 py-1.5 rounded-full font-mono text-[10px] sm:text-[11px] tracking-wider uppercase transition-all duration-300 text-ivory bg-white/10">
+          <span class="opacity-50 mr-1 hidden sm:inline">01</span>OVERVIEW
+        </button>
+        <button id="nav-workspace" onclick="switchView('workspace')" class="nav-pill px-2.5 sm:px-4 py-1.5 rounded-full font-mono text-[10px] sm:text-[11px] tracking-wider uppercase transition-all duration-300 text-slateTech hover:text-ivory">
+          <span class="opacity-50 mr-1 hidden sm:inline">02</span>WORKSPACE
+        </button>
+        <button id="nav-architecture" onclick="switchView('architecture')" class="nav-pill px-2.5 sm:px-4 py-1.5 rounded-full font-mono text-[10px] sm:text-[11px] tracking-wider uppercase transition-all duration-300 text-slateTech hover:text-ivory">
+          <span class="opacity-50 mr-1 hidden sm:inline">03</span>ARCHITECTURE
+        </button>
+      </nav>
+
+      <!-- Right: Utility Controls (SFX, Inspect 3D, Theme Adapter) -->
+      <div class="order-2 md:order-3 pointer-events-auto flex items-center gap-2">
+        <!-- Audio Toggle -->
+        <button id="btn-sfx" onclick="toggleSFX()" class="ui-layer ui-fade-target hidden md:flex items-center gap-1.5 glass-panel px-3 py-1.5 rounded-full font-mono text-[10px] tracking-widest uppercase text-slateTech hover:text-ivory" title="Toggle Tactile Audio">
+          <span id="sfx-dot" class="w-1.5 h-1.5 rounded-full bg-white/30"></span>
+          <span id="sfx-label">SFX: OFF</span>
+        </button>
+
+        <!-- Inspect 3D Toggle (Always stays interactive even in Inspect Mode!) -->
+        <button id="btn-inspect" onclick="toggleInspectMode()" class="flex items-center gap-1.5 glass-panel px-3 py-1.5 rounded-full font-mono text-[10px] tracking-widest uppercase text-ivory hover:border-white/30" title="Fade UI to Orbit & Inspect 3D Core">
+          <svg class="w-3.5 h-3.5 accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9" />
+          </svg>
+          <span id="inspect-label" class="hidden sm:inline">INSPECT 3D</span>
+        </button>
+
+        <!-- Theme Adapter Drawer Trigger -->
+        <button onclick="toggleThemeDrawer(true)" class="ui-layer ui-fade-target flex items-center gap-2 glass-panel px-3 py-1.5 rounded-full font-mono text-[10px] tracking-widest uppercase text-ivory hover:border-white/30">
+          <span class="w-2 h-2 rounded-full accent-bg"></span>
+          <span class="hidden sm:inline">THEME ADAPTER</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ========================================================================
+       MAIN SPATIAL VIEWPORT CONTAINER
+       ======================================================================== -->
+  <main class="relative z-20 ui-layer ui-fade-target min-h-screen flex flex-col justify-center pt-32 md:pt-24 pb-28 px-4 sm:px-8">
+    <div class="max-w-7xl w-full mx-auto">
+
+      <!-- ====================================================================
+           VIEW 01 // OVERVIEW (Cinematic Editorial Landing)
+           ==================================================================== -->
+      <section id="view-overview" class="spatial-view active visible">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center lg:min-h-[54vh]">
+          <!-- Asymmetrical Left Editorial Column (Generous negative space on right for 3D core) -->
+          <div class="lg:col-span-7 space-y-6">
+            <!-- Status Badge -->
+            <div class="inline-flex items-center gap-2.5 px-3 py-1 rounded-full glass-panel">
+              <span class="w-1.5 h-1.5 rounded-full accent-bg animate-pulse-subtle"></span>
+              <span id="hero-status-badge" class="font-mono text-[11px] tracking-[0.18em] uppercase text-slateTech">SYSTEM READY // V2.6</span>
+            </div>
+
+            <!-- Kinetic Scramble Headline -->
+            <h1 id="hero-headline" class="font-display font-medium text-4xl sm:text-6xl lg:text-[4.25rem] leading-[1.03] tracking-[-0.03em] text-ivory">
+              Neural Intelligence,<br />Engineered for Clarity.
+            </h1>
+
+            <!-- Concise Value Statement -->
+            <p id="hero-subheadline" class="text-slateTech text-base sm:text-lg max-w-xl leading-relaxed font-light">
+              A theme-agnostic, real-time AI application shell built with a reactive WebGL neural core and modular inference pipeline. Swap domain logic, branding, and live APIs in seconds.
+            </p>
+
+            <!-- Tactile CTAs -->
+            <div class="flex flex-wrap items-center gap-3 pt-2">
+              <button onclick="switchView('workspace')" class="group inline-flex items-center gap-3 px-6 py-3.5 rounded-xl bg-ivory text-obsidian font-medium text-sm tracking-tight hover:bg-white transition-all duration-300 shadow-[0_0_30px_rgba(255,255,255,0.12)] hover:translate-y-[-2px]">
+                <span>LAUNCH WORKSPACE</span>
+                <span class="font-mono transition-transform duration-300 group-hover:translate-x-1">&rarr;</span>
+              </button>
+
+              <button onclick="toggleInspectMode()" class="inline-flex items-center gap-2.5 px-5 py-3.5 rounded-xl glass-panel text-ivory font-mono text-xs tracking-wider uppercase hover:border-white/25 hover:translate-y-[-2px]">
+                <span class="w-1.5 h-1.5 rounded-full accent-bg"></span>
+                <span>INSPECT 3D CORE</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Right Side Spacer for 3D Sculpture Breathing Room -->
+          <div class="lg:col-span-5 hidden lg:flex flex-col items-end justify-end h-full pointer-events-none">
+            <div class="glass-panel rounded-xl px-4 py-3 text-right max-w-[230px]">
+              <div class="font-mono text-[10px] tracking-widest uppercase text-slateTech">ACTIVE TOPOLOGY</div>
+              <div id="overview-mode-readout" class="font-mono text-xs tracking-wider uppercase accent-text mt-0.5">01 // NEURAL CORE</div>
+              <div class="font-mono text-[10px] text-white/40 mt-1">60FPS REAL-TIME WEBGL</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Architectural 3-Column Spec Strip -->
+        <div class="mt-8 lg:mt-10 pt-6 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-6">
+          <div class="space-y-1">
+            <div id="metric-label-1" class="font-mono text-[10px] tracking-[0.18em] uppercase text-slateTech">01 // INFERENCE LATENCY</div>
+            <div class="flex items-baseline gap-2">
+              <span id="metric-val-1" class="font-display text-2xl sm:text-3xl font-medium text-ivory">14.2</span>
+              <span id="metric-unit-1" class="font-mono text-xs accent-text">ms</span>
+            </div>
+            <div id="metric-desc-1" class="text-xs text-slateTech">Streaming edge-ready pipeline</div>
+          </div>
+
+          <div class="space-y-1 sm:border-l sm:border-white/10 sm:pl-6">
+            <div id="metric-label-2" class="font-mono text-[10px] tracking-[0.18em] uppercase text-slateTech">02 // CONTEXT PIPELINE</div>
+            <div class="flex items-baseline gap-2">
+              <span id="metric-val-2" class="font-display text-2xl sm:text-3xl font-medium text-ivory">128</span>
+              <span id="metric-unit-2" class="font-mono text-xs accent-text">K TOKENS</span>
+            </div>
+            <div id="metric-desc-2" class="text-xs text-slateTech">Multi-stage semantic retrieval</div>
+          </div>
+
+          <div class="space-y-1 sm:border-l sm:border-white/10 sm:pl-6">
+            <div id="metric-label-3" class="font-mono text-[10px] tracking-[0.18em] uppercase text-slateTech">03 // NEURAL PRECISION</div>
+            <div class="flex items-baseline gap-2">
+              <span id="metric-val-3" class="font-display text-2xl sm:text-3xl font-medium text-ivory">99.4</span>
+              <span id="metric-unit-3" class="font-mono text-xs accent-text">%</span>
+            </div>
+            <div id="metric-desc-3" class="text-xs text-slateTech">Verified structured output layer</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           VIEW 02 // WORKSPACE (Interactive AI Command & Synthesis Studio)
+           ==================================================================== -->
+      <section id="view-workspace" class="spatial-view">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+          <!-- Left/Center: Command Input, Reasoning Pipeline & Output Stream -->
+          <div class="lg:col-span-8 space-y-4">
+
+            <!-- Command Input Card -->
+            <div class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full accent-bg"></span>
+                  <span class="font-mono text-[11px] tracking-[0.16em] uppercase text-slateTech">COMMAND // SYNTHESIS STUDIO</span>
+                </div>
+                <span class="font-mono text-[10px] tracking-widest uppercase text-white/40">PRESS ENTER TO EXECUTE</span>
+              </div>
+
+              <!-- Prompt Bar -->
+              <div class="relative flex items-center gap-2">
+                <input
+                  id="prompt-input"
+                  type="text"
+                  placeholder="Enter a directive, query, or system analysis prompt..."
+                  class="w-full bg-black/40 border border-white/10 focus:border-white/30 rounded-xl px-4 py-3.5 pr-28 text-sm text-ivory placeholder-slateTech/70 focus:outline-none transition-colors"
+                />
+                <button
+                  id="btn-run-inference"
+                  onclick="handlePromptSubmit()"
+                  class="absolute right-1.5 px-4 py-2 rounded-lg bg-ivory text-obsidian font-mono text-[11px] font-semibold tracking-wider uppercase hover:bg-white transition-all flex items-center gap-1.5"
+                >
+                  <span>RUN</span>
+                  <span>&rarr;</span>
+                </button>
+              </div>
+
+              <!-- 4 Domain-Adaptive Quick Preset Chips -->
+              <div id="preset-chips-container" class="flex flex-wrap gap-2">
+                <!-- Populated dynamically from APP_CONFIG -->
+              </div>
+            </div>
+
+            <!-- Live Multi-Stage AI Execution Pipeline Indicator -->
+            <div class="glass-panel rounded-xl px-4 py-3">
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div id="stage-0" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all">
+                  <span class="stage-dot w-1.5 h-1.5 rounded-full bg-white/20"></span>
+                  <span class="font-mono text-[10px] tracking-wider uppercase text-slateTech">01 PARSING</span>
+                </div>
+                <div id="stage-1" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all">
+                  <span class="stage-dot w-1.5 h-1.5 rounded-full bg-white/20"></span>
+                  <span class="font-mono text-[10px] tracking-wider uppercase text-slateTech">02 EMBEDDING</span>
+                </div>
+                <div id="stage-2" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all">
+                  <span class="stage-dot w-1.5 h-1.5 rounded-full bg-white/20"></span>
+                  <span class="font-mono text-[10px] tracking-wider uppercase text-slateTech">03 SYNTHESIS</span>
+                </div>
+                <div id="stage-3" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all">
+                  <span class="stage-dot w-1.5 h-1.5 rounded-full bg-white/20"></span>
+                  <span class="font-mono text-[10px] tracking-wider uppercase text-slateTech">04 VERIFIED</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Structured AI Output Stream Card -->
+            <div class="glass-panel rounded-2xl p-5 min-h-[260px] flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between pb-3 mb-4 border-b border-white/10">
+                  <div class="flex items-center gap-2">
+                    <span id="output-status-dot" class="w-1.5 h-1.5 rounded-full bg-white/30"></span>
+                    <span id="output-header-label" class="font-mono text-[11px] tracking-[0.15em] uppercase text-slateTech">OUTPUT STREAM // IDLE</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button onclick="copyOutput()" class="px-2.5 py-1 rounded-md border border-white/10 hover:border-white/25 font-mono text-[10px] tracking-wider uppercase text-slateTech hover:text-ivory transition-colors">COPY</button>
+                    <button onclick="exportOutputJSON()" class="px-2.5 py-1 rounded-md border border-white/10 hover:border-white/25 font-mono text-[10px] tracking-wider uppercase text-slateTech hover:text-ivory transition-colors">EXPORT JSON</button>
+                    <button onclick="clearOutput()" class="px-2.5 py-1 rounded-md border border-white/10 hover:border-white/25 font-mono text-[10px] tracking-wider uppercase text-slateTech hover:text-ivory transition-colors">CLEAR</button>
+                  </div>
+                </div>
+
+                <!-- Dynamic Output Body -->
+                <div id="output-body" class="space-y-4">
+                  <div class="py-12 text-center space-y-2">
+                    <div class="font-mono text-xs tracking-widest uppercase text-slateTech">AWAITING DIRECTIVE</div>
+                    <p class="text-xs text-white/40 max-w-md mx-auto">Select a preset chip above or enter a custom prompt to trigger the live neural core surge and multi-stage inference stream.</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Confidence & Structured Telemetry Footer (Hidden until response) -->
+              <div id="output-footer" class="hidden mt-5 pt-4 border-t border-white/10 space-y-3">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-mono text-[10px] tracking-widest uppercase text-slateTech">CONFIDENCE SCORE</span>
+                  <span id="confidence-value" class="font-mono text-xs accent-text">98.4%</span>
+                </div>
+                <div class="w-full h-1 bg-white/10 rounded-full overflow-hidden">
+                  <div id="confidence-bar" class="h-full accent-bg transition-all duration-700" style="width: 0%"></div>
+                </div>
+                <div id="output-metrics-grid" class="grid grid-cols-3 gap-2 pt-1">
+                  <!-- Populated dynamically -->
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Floating Telemetry Inspector & 3D Parameter Modulators -->
+          <div class="lg:col-span-4 space-y-4">
+            <!-- Live Mini-Waveform Canvas -->
+            <div class="glass-panel rounded-2xl p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase text-slateTech">NEURAL ACTIVITY // WAVEFORM</span>
+                <span id="waveform-state" class="font-mono text-[10px] tracking-widest uppercase accent-text">NOMINAL</span>
+              </div>
+              <div class="h-24 w-full rounded-xl bg-black/40 border border-white/5 overflow-hidden relative">
+                <canvas id="waveform-canvas" class="w-full h-full block"></canvas>
+              </div>
+            </div>
+
+            <!-- Model Parameter Sliders (Directly modulate 3D WebGL Background!) -->
+            <div class="glass-panel rounded-2xl p-4 sm:p-5 space-y-5">
+              <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase text-slateTech">MODEL PARAMETERS</span>
+                <span class="font-mono text-[10px] text-white/40">LIVE 3D SYNC</span>
+              </div>
+
+              <!-- Temperature -> Controls 3D Turbulence / Displacement -->
+              <div class="space-y-2">
+                <div class="flex justify-between font-mono text-[11px]">
+                  <span class="text-slateTech uppercase">TEMPERATURE</span>
+                  <span id="val-temp" class="accent-text">0.65</span>
+                </div>
+                <input id="slider-temp" type="range" min="0.1" max="1.5" step="0.05" value="0.65" class="tech-slider" oninput="updateModelParams()" />
+                <div class="text-[10px] text-white/35 font-mono">Modulates neural turbulence &amp; vertex flux</div>
+              </div>
+
+              <!-- Depth -> Controls 3D Rotation Velocity -->
+              <div class="space-y-2">
+                <div class="flex justify-between font-mono text-[11px]">
+                  <span class="text-slateTech uppercase">REASONING DEPTH</span>
+                  <span id="val-depth" class="accent-text">0.80</span>
+                </div>
+                <input id="slider-depth" type="range" min="0.2" max="2.0" step="0.05" value="0.80" class="tech-slider" oninput="updateModelParams()" />
+                <div class="text-[10px] text-white/35 font-mono">Modulates orbital velocity &amp; layer recursion</div>
+              </div>
+
+              <!-- Precision -> Controls Particle Halo Cohesion -->
+              <div class="space-y-2">
+                <div class="flex justify-between font-mono text-[11px]">
+                  <span class="text-slateTech uppercase">PRECISION</span>
+                  <span id="val-precision" class="accent-text">0.92</span>
+                </div>
+                <input id="slider-precision" type="range" min="0.3" max="1.0" step="0.02" value="0.92" class="tech-slider" oninput="updateModelParams()" />
+                <div class="text-[10px] text-white/35 font-mono">Modulates synaptic halo cohesion</div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ====================================================================
+           VIEW 03 // ARCHITECTURE (System Pipeline & Live Benchmark Matrix)
+           ==================================================================== -->
+      <section id="view-architecture" class="spatial-view">
+        <div class="space-y-5">
+
+          <!-- Header -->
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <div class="font-mono text-[10px] tracking-[0.18em] uppercase accent-text">03 // SYSTEM ARCHITECTURE</div>
+              <h2 class="font-display text-2xl sm:text-3xl font-medium text-ivory mt-1">Modular Plug-and-Play Pipeline</h2>
+            </div>
+            <div class="font-mono text-[11px] text-slateTech">HOVER NODES TO TRACE DATA FLOW</div>
+          </div>
+
+          <!-- 4-Stage Interactive Architecture Pipeline -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="arch-node glass-panel rounded-2xl p-5 space-y-3 cursor-default" onmouseenter="highlightFlow(0)" onmouseleave="highlightFlow(-1)">
+              <div class="flex items-center justify-between">
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text">LAYER 01</span>
+                <span class="font-mono text-[10px] text-white/40">REST / WS</span>
+              </div>
+              <h3 class="font-display text-lg font-medium text-ivory">INGESTION LAYER</h3>
+              <p class="text-xs text-slateTech leading-relaxed">Normalizes multimodal inputs, prompt directives, and structured payloads with zero-copy validation.</p>
+            </div>
+
+            <div class="arch-node glass-panel rounded-2xl p-5 space-y-3 cursor-default" onmouseenter="highlightFlow(1)" onmouseleave="highlightFlow(-1)">
+              <div class="flex items-center justify-between">
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text">LAYER 02</span>
+                <span class="font-mono text-[10px] text-white/40">LLM / RAG</span>
+              </div>
+              <h3 class="font-display text-lg font-medium text-ivory">AI ENGINE</h3>
+              <p class="text-xs text-slateTech leading-relaxed">Swappable inference adapter supporting Gemini, OpenAI, or local FastAPI / Ollama endpoints.</p>
+            </div>
+
+            <div class="arch-node glass-panel rounded-2xl p-5 space-y-3 cursor-default" onmouseenter="highlightFlow(2)" onmouseleave="highlightFlow(-1)">
+              <div class="flex items-center justify-between">
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text">LAYER 03</span>
+                <span class="font-mono text-[10px] text-white/40">SCHEMA</span>
+              </div>
+              <h3 class="font-display text-lg font-medium text-ivory">GUARDRAIL / EVAL</h3>
+              <p class="text-xs text-slateTech leading-relaxed">Enforces deterministic JSON schemas, confidence scoring, and real-time hallucination checks.</p>
+            </div>
+
+            <div class="arch-node glass-panel rounded-2xl p-5 space-y-3 cursor-default" onmouseenter="highlightFlow(3)" onmouseleave="highlightFlow(-1)">
+              <div class="flex items-center justify-between">
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text">LAYER 04</span>
+                <span class="font-mono text-[10px] text-white/40">SSE / UI</span>
+              </div>
+              <h3 class="font-display text-lg font-medium text-ivory">OUTPUT STREAM</h3>
+              <p class="text-xs text-slateTech leading-relaxed">Reactive UI renderer synchronized with the 60fps WebGL neural core and telemetry HUD.</p>
+            </div>
+          </div>
+
+          <!-- Bottom Bento: Live Latency Chart + Developer Swap Guide -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <!-- Live Animated HTML5 Canvas Telemetry Chart -->
+            <div class="lg:col-span-7 glass-panel rounded-2xl p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="font-mono text-[10px] tracking-[0.16em] uppercase text-slateTech">LIVE TELEMETRY // BENCHMARK</div>
+                  <div class="font-display text-base font-medium text-ivory mt-0.5">Inference Latency &amp; Throughput</div>
+                </div>
+                <div class="flex items-center gap-4 font-mono text-[11px]">
+                  <div><span class="text-slateTech">P95:</span> <span id="chart-p95" class="accent-text">14.2ms</span></div>
+                  <div><span class="text-slateTech">TPS:</span> <span id="chart-tps" class="text-ivory">142</span></div>
+                </div>
+              </div>
+              <div class="h-48 w-full rounded-xl bg-black/40 border border-white/5 overflow-hidden">
+                <canvas id="telemetry-chart" class="w-full h-full block"></canvas>
+              </div>
+            </div>
+
+            <!-- Developer Swap Guide Card -->
+            <div class="lg:col-span-5 glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4">
+              <div class="space-y-2">
+                <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text">HACKATHON READY // SWAP GUIDE</div>
+                <h3 class="font-display text-lg font-medium text-ivory">Wire Your Backend in 60 Seconds</h3>
+                <p class="text-xs text-slateTech leading-relaxed">
+                  All copy, domain presets, and accent colors live inside <code class="text-ivory bg-white/10 px-1.5 py-0.5 rounded">APP_CONFIG</code>. To connect a real API, replace the single async function:
+                </p>
+              </div>
+
+              <pre class="bg-black/60 border border-white/10 rounded-xl p-3.5 font-mono text-[11px] text-slateTech overflow-x-auto leading-relaxed"><code><span class="text-white/40">// 1. Edit APP_CONFIG at top of &lt;script&gt;</span>
+<span class="accent-text">async function</span> <span class="text-ivory">runAIInference</span>(prompt) {
+  <span class="accent-text">const</span> res = <span class="accent-text">await</span> fetch(<span class="text-emerald-400">'/api/infer'</span>, {
+    method: <span class="text-emerald-400">'POST'</span>,
+    body: JSON.stringify({ prompt })
+  });
+  <span class="accent-text">return await</span> res.json();
+}</code></pre>
+
+              <div class="flex items-center justify-between text-[11px] font-mono text-white/40">
+                <span>ZERO BUILD STEP</span>
+                <span>SINGLE-FILE PORTABLE</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- ========================================================================
+       BOTTOM FLOATING HUD: 3D MODE SELECTOR & TELEMETRY COORDINATES
+       ======================================================================== -->
+  <footer class="fixed bottom-0 left-0 right-0 z-30 px-4 sm:px-8 py-3 sm:py-4 pointer-events-none bg-gradient-to-t from-obsidian/85 via-obsidian/40 to-transparent">
+    <div class="max-w-7xl mx-auto flex items-center justify-center sm:justify-between gap-4">
+
+      <!-- Bottom-Left: 3 Switchable Generative AI Background Modes -->
+      <div class="pointer-events-auto glass-panel rounded-full p-1 flex items-center gap-1 max-w-full">
+        <button id="bg-mode-0" onclick="setBackgroundMode(0)" class="bg-mode-btn px-2.5 sm:px-3 py-1 rounded-full font-mono text-[9px] sm:text-[10px] tracking-wider uppercase transition-all text-ivory bg-white/10">
+          NEURAL CORE
+        </button>
+        <button id="bg-mode-1" onclick="setBackgroundMode(1)" class="bg-mode-btn px-2.5 sm:px-3 py-1 rounded-full font-mono text-[9px] sm:text-[10px] tracking-wider uppercase transition-all text-slateTech hover:text-ivory">
+          LATENT FIELD
+        </button>
+        <button id="bg-mode-2" onclick="setBackgroundMode(2)" class="bg-mode-btn px-2.5 sm:px-3 py-1 rounded-full font-mono text-[9px] sm:text-[10px] tracking-wider uppercase transition-all text-slateTech hover:text-ivory">
+          SYNAPSE MATRIX
+        </button>
+      </div>
+
+      <!-- Bottom-Right: Real-Time Pointer Coordinates & FPS Telemetry -->
+      <div class="pointer-events-none ui-layer ui-fade-target hidden sm:flex items-center gap-4 font-mono text-[10px] tracking-widest uppercase text-slateTech glass-panel px-3.5 py-1.5 rounded-full">
+        <span>X:<span id="hud-coord-x" class="text-ivory ml-1">0000</span></span>
+        <span>Y:<span id="hud-coord-y" class="text-ivory ml-1">0000</span></span>
+        <span class="text-white/20">|</span>
+        <span>FPS:<span id="hud-fps" class="accent-text ml-1">60</span></span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ========================================================================
+       SLIDE-OVER "THEME ADAPTER" DRAWER
+       ======================================================================== -->
+  <div id="theme-drawer-backdrop" onclick="toggleThemeDrawer(false)" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 hidden opacity-0 transition-opacity duration-300"></div>
+  <aside id="theme-drawer" class="fixed top-0 right-0 bottom-0 w-full max-w-sm bg-[#090D12]/95 backdrop-blur-2xl border-l border-white/10 z-50 transform translate-x-full transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] p-6 flex flex-col justify-between overflow-y-auto">
+    <div class="space-y-6">
+      <div class="flex items-center justify-between border-b border-white/10 pb-4">
+        <div>
+          <div class="font-mono text-[10px] tracking-[0.18em] uppercase accent-text">INSTANT ADAPTER</div>
+          <h3 class="font-display text-lg font-medium text-ivory">Theme &amp; Domain Presets</h3>
+        </div>
+        <button onclick="toggleThemeDrawer(false)" class="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-slateTech hover:text-ivory hover:border-white/30 transition-colors">
+          &times;
+        </button>
+      </div>
+
+      <p class="text-xs text-slateTech leading-relaxed">
+        Hot-swap the entire application's accent palette, 3D WebGL lighting, hero copy, and workspace prompts in one click to preview your hackathon theme.
+      </p>
+
+      <!-- 4 Matured Theme Preset Cards -->
+      <div id="theme-presets-list" class="space-y-3">
+        <!-- Populated dynamically from APP_CONFIG.themes -->
+      </div>
+    </div>
+
+    <div class="pt-6 border-t border-white/10 font-mono text-[10px] text-white/40 flex justify-between">
+      <span>CONFIG: APP_CONFIG.THEMES</span>
+      <span>LIVE HOT-SWAP</span>
+    </div>
+  </aside>
+
+  <!-- Toast Notification Container (Replaces alert()) -->
+  <div id="toast-container" class="fixed top-28 md:top-20 left-1/2 -translate-x-1/2 z-[60] space-y-2 pointer-events-none flex flex-col items-center w-max max-w-[calc(100vw-2rem)]"></div>
+
+  <!-- ========================================================================
+       APPLICATION SCRIPT: MODULAR APP_CONFIG + THREE.JS + UI CONTROLLER
+       ======================================================================== -->
+  <script>
+    /**
+     * =========================================================================
+     * 1. MODULAR APP_CONFIG (Edit here to adapt to any hackathon theme)
+     * =========================================================================
+     */
+    const APP_CONFIG = {
+      activeThemeKey: 'synthesis',
+      version: 'V2.6',
+      themes: {
+        synthesis: {
+          key: 'synthesis',
+          name: 'SYNTHESIS',
+          domain: 'GENERAL AI SHELL',
+          label: 'SYNTHESIS // GENERAL AI',
+          accent: '#38BDF8',
+          accentRgb: '56, 189, 248',
+          accentHex: 0x38bdf8,
+          secondaryHex: 0x818cf8,
+          statusBadge: 'SYSTEM READY // V2.6',
+          headline: 'Neural Intelligence,\nEngineered for Clarity.',
+          subheadline: 'A theme-agnostic, real-time AI application shell built with a reactive WebGL neural core and modular inference pipeline. Swap domain logic, branding, and live APIs in seconds.',
+          metrics: [
+            { label: '01 // INFERENCE LATENCY', val: '14.2', unit: 'ms', desc: 'Streaming edge-ready pipeline' },
+            { label: '02 // CONTEXT PIPELINE', val: '128', unit: 'K TOKENS', desc: 'Multi-stage semantic retrieval' },
+            { label: '03 // NEURAL PRECISION', val: '99.4', unit: '%', desc: 'Verified structured output layer' },
+          ],
+          presets: [
+            'Synthesize system architecture trade-offs',
+            'Generate structured anomaly report',
+            'Optimize multi-agent retrieval latency',
+            'Audit prompt injection resilience',
+          ],
+          mockResponse: (prompt) => ({
+            summary: `Completed multi-stage neural synthesis for "${prompt}". Cross-referenced semantic embeddings against active context constraints with deterministic schema verification.`,
+            insights: [
+              'Primary vector cluster converged in 12.8ms with zero schema drift.',
+              'Recommended modular adapter pattern isolates LLM latency from UI frame budget.',
+              'Confidence telemetry exceeds 98% threshold across all verification checkpoints.',
+            ],
+            confidence: 98.4,
+            stats: [
+              { label: 'TOKENS/SEC', value: '148.2' },
+              { label: 'LATENCY', value: '13.9ms' },
+              { label: 'NODES', value: '1,600' },
+            ],
+          }),
+        },
+        aegis: {
+          key: 'aegis',
+          name: 'AEGIS',
+          domain: 'CYBER & SAFETY',
+          label: 'AEGIS // CYBER & SAFETY',
+          accent: '#10B981',
+          accentRgb: '16, 185, 129',
+          accentHex: 0x10b981,
+          secondaryHex: 0x34d399,
+          statusBadge: 'PERIMETER ACTIVE // ZERO-TRUST',
+          headline: 'Autonomous Defense,\nZero-Latency Detection.',
+          subheadline: 'Real-time threat telemetry, behavioral anomaly scoring, and automated incident containment powered by an adaptive neural defense core.',
+          metrics: [
+            { label: '01 // THREAT TRIAGE', val: '4.8', unit: 'ms', desc: 'Sub-5ms packet & payload inspection' },
+            { label: '02 // SIGNATURES', val: '2.4', unit: 'M RULES', desc: 'Zero-day behavioral heuristics' },
+            { label: '03 // CONTAINMENT', val: '99.9', unit: '%', desc: 'Autonomous policy enforcement' },
+          ],
+          presets: [
+            'Scan API gateway for zero-day payloads',
+            'Trace lateral movement anomaly #409',
+            'Generate SOC-2 compliance risk matrix',
+            'Simulate adversarial prompt defense',
+          ],
+          mockResponse: (prompt) => ({
+            summary: `Security telemetry analysis complete for "${prompt}". Evaluated ingress vectors against zero-trust behavioral baselines with automated mitigation playbooks ready.`,
+            insights: [
+              'Zero critical CVE signatures detected in active execution boundary.',
+              'Behavioral entropy remains within nominal baseline (+0.04 sigma).',
+              'Recommended automated rate-limit policy generated in strict JSON.',
+            ],
+            confidence: 99.2,
+            stats: [
+              { label: 'RISK SCORE', value: 'LOW (0.08)' },
+              { label: 'INSPECTION', value: '4.6ms' },
+              { label: 'POLICIES', value: 'ACTIVE' },
+            ],
+          }),
+        },
+        aura: {
+          key: 'aura',
+          name: 'AURA',
+          domain: 'BIO & MEDTECH',
+          label: 'AURA // BIO & MEDTECH',
+          accent: '#F59E0B',
+          accentRgb: '245, 158, 11',
+          accentHex: 0xf59e0b,
+          secondaryHex: 0xfbbf24,
+          statusBadge: 'CLINICAL CORE // HIPAA-READY',
+          headline: 'Precision Diagnostics,\nAccelerated by AI.',
+          subheadline: 'Clinical-grade synthesis for biomarker triage, medical imaging analysis, and structured patient care protocols with verifiable explainability.',
+          metrics: [
+            { label: '01 // TRIAGE SPEED', val: '18.4', unit: 'ms', desc: 'Real-time clinical note extraction' },
+            { label: '02 // BIOMARKERS', val: '420', unit: 'PANELS', desc: 'Multi-modal diagnostic correlation' },
+            { label: '03 // SENSITIVITY', val: '98.7', unit: '%', desc: 'Peer-validated clinical accuracy' },
+          ],
+          presets: [
+            'Summarize longitudinal biomarker trends',
+            'Cross-check drug interaction matrix',
+            'Structure radiology findings to FHIR',
+            'Evaluate clinical trial eligibility',
+          ],
+          mockResponse: (prompt) => ({
+            summary: `Clinical synthesis completed for "${prompt}". Structured findings aligned with FHIR R4 standards and cross-referenced against evidence-based medical guidelines.`,
+            insights: [
+              'Key physiological markers fall within expected therapeutic range.',
+              'Zero high-severity contraindications flagged in current protocol.',
+              'Explainability trace attached for clinician review and sign-off.',
+            ],
+            confidence: 97.9,
+            stats: [
+              { label: 'FHIR SYNC', value: 'VALID' },
+              { label: 'EVIDENCE', value: 'TIER-1' },
+              { label: 'LATENCY', value: '17.2ms' },
+            ],
+          }),
+        },
+        quantum: {
+          key: 'quantum',
+          name: 'QUANTUM',
+          domain: 'FINTECH & DATA',
+          label: 'QUANTUM // FINTECH & DATA',
+          accent: '#818CF8',
+          accentRgb: '129, 140, 248',
+          accentHex: 0x818cf8,
+          secondaryHex: 0xa5b4fc,
+          statusBadge: 'LEDGER SYNC // REAL-TIME',
+          headline: 'Algorithmic Alpha,\nQuantified in Real Time.',
+          subheadline: 'High-frequency market intelligence, portfolio stress-testing, and autonomous risk modeling rendered on a low-latency spatial interface.',
+          metrics: [
+            { label: '01 // ORDER TELEMETRY', val: '1.9', unit: 'ms', desc: 'Microsecond-grade signal ingestion' },
+            { label: '02 // SIMULATIONS', val: '50', unit: 'K PATHS', desc: 'Monte Carlo volatility modeling' },
+            { label: '03 // SHARPE DELTA', val: '+2.4', unit: 'σ', desc: 'Risk-adjusted signal precision' },
+          ],
+          presets: [
+            'Run 10,000-path tail-risk stress test',
+            'Detect anomalous liquidity sweep',
+            'Synthesize Q4 macro sentiment delta',
+            'Audit algorithmic rebalancing weights',
+          ],
+          mockResponse: (prompt) => ({
+            summary: `Quantitative modeling complete for "${prompt}". Executed stochastic variance analysis across live liquidity regimes with deterministic risk bounds.`,
+            insights: [
+              'Tail-risk VaR (99%) remains insulated under 3-sigma volatility shock.',
+              'Cross-venue liquidity imbalance detected; optimal execution window open.',
+              'Portfolio beta-neutrality verified across all active factor exposures.',
+            ],
+            confidence: 98.8,
+            stats: [
+              { label: 'VAR (99%)', value: '-1.42%' },
+              { label: 'COMPUTE', value: '2.1ms' },
+              { label: 'REGIME', value: 'STABLE' },
+            ],
+          }),
+        },
+      },
+    };
+
+    /**
+     * =========================================================================
+     * 2. GLOBAL STATE & TACTILE AUDIO SYNTHESIZER (Muted by default)
+     * =========================================================================
+     */
+    const state = {
+      currentView: 'overview',
+      bgMode: 0, // 0: Neural Core, 1: Latent Field, 2: Synapse Matrix
+      inspectMode: false,
+      sfxEnabled: false,
+      isProcessing: false,
+      aiSurge: 0, // 0..1 ramps up during inference
+      params: { temp: 0.65, depth: 0.80, precision: 0.92 },
+      lastOutputJSON: null,
+      mouse: { x: 0, y: 0, targetX: 0, targetY: 0 },
+      orbit: { isDragging: false, prevX: 0, prevY: 0, rotX: 0, rotY: 0, targetRotX: 0, targetRotY: 0, zoom: 0 },
+    };
+
+    let audioCtx = null;
+    function playTactileClick(freq = 640, duration = 0.035) {
+      if (!state.sfxEnabled) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.4, audioCtx.currentTime + duration);
+        gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) { /* Ignore audio errors */ }
+    }
+
+    function toggleSFX() {
+      state.sfxEnabled = !state.sfxEnabled;
+      document.getElementById('sfx-label').textContent = state.sfxEnabled ? 'SFX: ON' : 'SFX: OFF';
+      const dot = document.getElementById('sfx-dot');
+      dot.className = state.sfxEnabled ? 'w-1.5 h-1.5 rounded-full accent-bg' : 'w-1.5 h-1.5 rounded-full bg-white/30';
+      if (state.sfxEnabled) playTactileClick(880, 0.05);
+    }
+
+    /**
+     * =========================================================================
+     * 3. THREE.JS INTERACTIVE 3D WEBGL AI BACKGROUND
+     * =========================================================================
+     */
+    let scene = null;
+    let camera = null;
+    let renderer = null;
+    let clock = null;
+    let webglActive = false;
+
+    let modeGroups = [];
+    let neuralCore = {};
+    let latentField = {};
+    let synapseMatrix = {};
+    let ambientBalls = [];
+    let ambientBallsGroup = null;
+    let accentLight = null;
+    let rimLight = null;
+
+    // Camera choreography targets per view (framed for right-side 3D neural sphere)
+    const cameraTargets = {
+      overview:     { x: 0.0, y: 0.15, z: 7.4 },
+      workspace:    { x: -0.15, y: -0.15, z: 8.2 },
+      architecture: { x: 0.0, y: 0.95, z: 8.6 },
+    };
+
+    // Dynamic positive-X anchor so the compact 3D sphere sits cleanly on the right side
+    function getRightAnchorX() {
+      if (!camera) return 2.2;
+      return Math.min(2.85, Math.max(0.85, camera.aspect * 1.48));
+    }
+
+    function initWebGL() {
+      const canvas = document.getElementById('webgl-canvas');
+      if (!canvas || typeof THREE === 'undefined') {
+        webglActive = false;
+        return;
+      }
+
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0x000000, 0);
+
+        scene = new THREE.Scene();
+        scene.background = null;
+
+        camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(cameraTargets.overview.x, cameraTargets.overview.y, cameraTargets.overview.z);
+
+        // Lighting tuned to illuminate the right-side sphere in harmony with the background
+        const ambient = new THREE.AmbientLight(0xdbeafe, 0.55);
+        scene.add(ambient);
+
+        const theme = APP_CONFIG.themes[APP_CONFIG.activeThemeKey];
+        accentLight = new THREE.PointLight(theme.accentHex, 2.8, 30);
+        accentLight.position.set(4.5, 3, 5);
+        scene.add(accentLight);
+
+        rimLight = new THREE.PointLight(theme.secondaryHex, 2.2, 30);
+        rimLight.position.set(-2.5, -2.5, 4);
+        scene.add(rimLight);
+
+        // Build all 3 switchable generative modes + continuous wide-field glowing balls
+        modeGroups = [];
+        buildNeuralCoreMode(theme);
+        buildLatentFieldMode(theme);
+        buildSynapseMatrixMode(theme);
+        buildAmbientFloatingBalls(theme);
+
+        positionModeGroupsRight();
+        setBackgroundMode(0, true);
+        webglActive = true;
+      } catch (err) {
+        console.warn('WebGL unavailable, falling back to CSS atmosphere:', err);
+        webglActive = false;
+      }
+    }
+
+    function positionModeGroupsRight() {
+      const rightX = getRightAnchorX();
+      if (neuralCore.group && neuralCore.group.position) {
+        neuralCore.group.position.set(rightX, 0.1, 0);
+      }
+      if (synapseMatrix.group && synapseMatrix.group.position) {
+        synapseMatrix.group.position.set(rightX, 0.1, 0);
+      }
+      if (latentField.group && latentField.group.position) {
+        latentField.group.position.set(rightX * 0.55, -0.35, 0);
+      }
+    }
+
+    // MODE 0: COMPACT NEURAL CORE (45-50% scale, anchored right, with continuously orbiting 3D balls & luminous halo)
+    function buildNeuralCoreMode(theme) {
+      const group = new THREE.Group();
+
+      // 1. Sculptural organic inner sphere (compact ~0.92 radius)
+      const coreGeo = new THREE.IcosahedronGeometry(0.92, 4);
+      const basePos = Float32Array.from(coreGeo.attributes.position.array);
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: 0x0b1222,
+        emissive: theme.accentHex,
+        emissiveIntensity: 0.24,
+        roughness: 0.28,
+        metalness: 0.78,
+        flatShading: false,
+      });
+      const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+      group.add(coreMesh);
+
+      // 2. Precision geodesic wireframe cage around compact sphere
+      const wireGeo = new THREE.IcosahedronGeometry(1.16, 2);
+      const wireMat = new THREE.MeshBasicMaterial({
+        color: theme.accentHex,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.26,
+      });
+      const wireMesh = new THREE.Mesh(wireGeo, wireMat);
+      group.add(wireMesh);
+
+      // 3. Three tilted precision orbital telemetry rings
+      const rings = [];
+      const ringSpecs = [
+        { r: 1.38, tiltX: 1.15, tiltY: 0.3, speed: 0.22, opacity: 0.34 },
+        { r: 1.62, tiltX: -0.82, tiltY: 0.72, speed: -0.17, opacity: 0.22 },
+        { r: 1.88, tiltX: 0.48, tiltY: -1.1, speed: 0.13, opacity: 0.16 },
+      ];
+      ringSpecs.forEach((spec) => {
+        const ringGeo = new THREE.TorusGeometry(spec.r, 0.007, 12, 96);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: theme.accentHex,
+          transparent: true,
+          opacity: spec.opacity,
+        });
+        const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+        ringMesh.rotation.set(spec.tiltX, spec.tiltY, 0);
+        group.add(ringMesh);
+        rings.push({ mesh: ringMesh, mat: ringMat, speed: spec.speed });
+      });
+
+      // 4. 18 Continuously Orbiting Luminous 3D Satellite Balls
+      const orbitBalls = [];
+      const ballGeo = new THREE.SphereGeometry(1, 16, 16);
+      for (let i = 0; i < 18; i++) {
+        const isAccent = i % 3 !== 0;
+        const ballMat = new THREE.MeshStandardMaterial({
+          color: isAccent ? theme.accentHex : 0xffffff,
+          emissive: isAccent ? theme.accentHex : theme.secondaryHex,
+          emissiveIntensity: isAccent ? 0.95 : 0.75,
+          roughness: 0.2,
+          metalness: 0.3,
+          transparent: true,
+          opacity: 0.92,
+        });
+        const mesh = new THREE.Mesh(ballGeo, ballMat);
+        const radius = 0.032 + (i % 5) * 0.011;
+        mesh.scale.setScalar(radius);
+
+        // Soft luminous outer glow shell around each ball
+        const glowMat = new THREE.MeshBasicMaterial({
+          color: isAccent ? theme.accentHex : theme.secondaryHex,
+          transparent: true,
+          opacity: 0.22,
+        });
+        const glowMesh = new THREE.Mesh(ballGeo, glowMat);
+        glowMesh.scale.setScalar(2.1);
+        mesh.add(glowMesh);
+
+        group.add(mesh);
+        orbitBalls.push({
+          mesh,
+          mat: ballMat,
+          glowMat,
+          isAccent,
+          orbitRadius: 1.32 + (i % 6) * 0.17 + Math.random() * 0.08,
+          speed: (0.38 + (i % 7) * 0.09) * (i % 2 === 0 ? 1 : -1),
+          angle: (i / 18) * Math.PI * 2,
+          inclination: ((i % 5) - 2) * 0.45,
+          yAmp: 0.22 + (i % 4) * 0.14,
+          yFreq: 0.8 + (i % 3) * 0.45,
+          baseScale: radius,
+        });
+      }
+
+      // 5. Fine synaptic halo particles modulated by Precision slider
+      const haloCount = 520;
+      const haloPositions = new Float32Array(haloCount * 3);
+      const haloBase = new Float32Array(haloCount * 3);
+      for (let i = 0; i < haloCount; i++) {
+        const u = Math.random();
+        const v = Math.random();
+        const theta = 2 * Math.PI * u;
+        const phi = Math.acos(2 * v - 1);
+        const r = 1.45 + Math.random() * 1.15;
+        const x = r * Math.sin(phi) * Math.cos(theta);
+        const y = r * Math.sin(phi) * Math.sin(theta);
+        const z = r * Math.cos(phi);
+        haloPositions[i * 3] = x;
+        haloPositions[i * 3 + 1] = y;
+        haloPositions[i * 3 + 2] = z;
+        haloBase[i * 3] = x;
+        haloBase[i * 3 + 1] = y;
+        haloBase[i * 3 + 2] = z;
+      }
+      const haloGeo = new THREE.BufferGeometry();
+      haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPositions, 3));
+      const haloMat = new THREE.PointsMaterial({
+        color: theme.accentHex,
+        size: 0.032,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const haloPoints = new THREE.Points(haloGeo, haloMat);
+      group.add(haloPoints);
+
+      scene.add(group);
+      modeGroups[0] = group;
+      neuralCore = {
+        group,
+        coreGeo,
+        basePos,
+        coreMat,
+        coreMesh,
+        wireMat,
+        wireMesh,
+        rings,
+        orbitBalls,
+        haloGeo,
+        haloBase,
+        haloMat,
+        haloPoints,
+      };
+    }
+
+    // MODE 1: LATENT FIELD (Topographic neural wave lattice, shifted right)
+    function buildLatentFieldMode(theme) {
+      const group = new THREE.Group();
+
+      const planeGeo = new THREE.PlaneGeometry(6.2, 4.6, 38, 28);
+      planeGeo.rotateX(-Math.PI * 0.36);
+      const basePos = Float32Array.from(planeGeo.attributes.position.array);
+
+      const wireMat = new THREE.MeshBasicMaterial({
+        color: theme.accentHex,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.16,
+      });
+      const wireMesh = new THREE.Mesh(planeGeo, wireMat);
+      group.add(wireMesh);
+
+      const pointsMat = new THREE.PointsMaterial({
+        color: theme.accentHex,
+        size: 0.042,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const pointsMesh = new THREE.Points(planeGeo, pointsMat);
+      group.add(pointsMesh);
+
+      scene.add(group);
+      modeGroups[1] = group;
+      latentField = {
+        group,
+        geo: planeGeo,
+        basePos,
+        wireMat,
+        wireMesh,
+        pointsMat,
+        pointsMesh,
+      };
+    }
+
+    // MODE 2: SYNAPSE MATRIX (Compact right-anchored 3D neural node constellation)
+    function buildSynapseMatrixMode(theme) {
+      const group = new THREE.Group();
+
+      const nodeCount = 42;
+      const nodes = [];
+      const nodeGeo = new THREE.SphereGeometry(0.048, 12, 12);
+
+      for (let i = 0; i < nodeCount; i++) {
+        const u = Math.random();
+        const v = Math.random();
+        const theta = 2 * Math.PI * u;
+        const phi = Math.acos(2 * v - 1);
+        const r = 0.55 + Math.random() * 1.15;
+        const pos = new THREE.Vector3(
+          r * Math.sin(phi) * Math.cos(theta),
+          r * Math.sin(phi) * Math.sin(theta),
+          r * Math.cos(phi)
+        );
+        const mat = new THREE.MeshStandardMaterial({
+          color: i % 3 === 0 ? 0xffffff : theme.accentHex,
+          emissive: theme.accentHex,
+          emissiveIntensity: 0.85,
+          roughness: 0.25,
+        });
+        const mesh = new THREE.Mesh(nodeGeo, mat);
+        mesh.position.copy(pos);
+        group.add(mesh);
+        nodes.push({ mesh, mat, basePos: pos.clone(), phase: Math.random() * Math.PI * 2 });
+      }
+
+      // Connect nearby nodes with translucent synaptic vectors
+      const linePositions = [];
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          if (nodes[i].basePos.distanceTo(nodes[j].basePos) < 1.02) {
+            linePositions.push(
+              nodes[i].basePos.x, nodes[i].basePos.y, nodes[i].basePos.z,
+              nodes[j].basePos.x, nodes[j].basePos.y, nodes[j].basePos.z
+            );
+          }
+        }
+      }
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePositions, 3));
+      const lineMat = new THREE.LineBasicMaterial({
+        color: theme.accentHex,
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+      });
+      const lines = new THREE.LineSegments(lineGeo, lineMat);
+      group.add(lines);
+
+      scene.add(group);
+      modeGroups[2] = group;
+      synapseMatrix = { group, nodes, lineMat, lines };
+    }
+
+    // WIDE-FIELD CONTINUOUSLY MOVING LUMINOUS 3D BALLS (Active across all modes!)
+    function buildAmbientFloatingBalls(theme) {
+      ambientBallsGroup = new THREE.Group();
+      ambientBalls = [];
+      const sphereGeo = new THREE.SphereGeometry(1, 14, 14);
+      const count = 42;
+
+      for (let i = 0; i < count; i++) {
+        const isPrimary = i % 2 === 0;
+        const mat = new THREE.MeshStandardMaterial({
+          color: isPrimary ? theme.accentHex : 0xe2e8f0,
+          emissive: isPrimary ? theme.accentHex : theme.secondaryHex,
+          emissiveIntensity: isPrimary ? 0.9 : 0.65,
+          roughness: 0.2,
+          metalness: 0.25,
+          transparent: true,
+          opacity: 0.55 + Math.random() * 0.35,
+        });
+        const mesh = new THREE.Mesh(sphereGeo, mat);
+        const radius = 0.024 + Math.random() * 0.052;
+        mesh.scale.setScalar(radius);
+
+        // Soft outer halo on larger balls
+        let glowMat = null;
+        if (i % 3 === 0) {
+          glowMat = new THREE.MeshBasicMaterial({
+            color: isPrimary ? theme.accentHex : theme.secondaryHex,
+            transparent: true,
+            opacity: 0.16,
+          });
+          const halo = new THREE.Mesh(sphereGeo, glowMat);
+          halo.scale.setScalar(2.35);
+          mesh.add(halo);
+        }
+
+        const baseX = (Math.random() - 0.5) * 13.5;
+        const baseY = (Math.random() - 0.5) * 7.6;
+        const baseZ = -3.8 + Math.random() * 5.6;
+        mesh.position.set(baseX, baseY, baseZ);
+        ambientBallsGroup.add(mesh);
+
+        ambientBalls.push({
+          mesh,
+          mat,
+          glowMat,
+          isPrimary,
+          baseX,
+          baseY,
+          baseZ,
+          ampX: 0.45 + Math.random() * 1.1,
+          ampY: 0.35 + Math.random() * 0.85,
+          ampZ: 0.3 + Math.random() * 0.75,
+          freqX: 0.22 + Math.random() * 0.34,
+          freqY: 0.26 + Math.random() * 0.38,
+          freqZ: 0.18 + Math.random() * 0.28,
+          phase: Math.random() * Math.PI * 2,
+          baseScale: radius,
+        });
+      }
+
+      scene.add(ambientBallsGroup);
+    }
+
+    // Update Three.js materials & lights when Theme Adapter switches themes
+    function syncWebGLTheme(theme) {
+      if (!webglActive || !theme) return;
+      try {
+        if (accentLight) accentLight.color.setHex(theme.accentHex);
+        if (rimLight) rimLight.color.setHex(theme.secondaryHex);
+
+        if (neuralCore.coreMat) neuralCore.coreMat.emissive.setHex(theme.accentHex);
+        if (neuralCore.wireMat) neuralCore.wireMat.color.setHex(theme.accentHex);
+        if (neuralCore.haloMat) neuralCore.haloMat.color.setHex(theme.accentHex);
+        if (Array.isArray(neuralCore.rings)) {
+          neuralCore.rings.forEach((r) => { if (r && r.mat) r.mat.color.setHex(theme.accentHex); });
+        }
+        if (Array.isArray(neuralCore.orbitBalls)) {
+          neuralCore.orbitBalls.forEach((b) => {
+            if (!b) return;
+            if (b.mat) {
+              b.mat.color.setHex(b.isAccent ? theme.accentHex : 0xffffff);
+              b.mat.emissive.setHex(b.isAccent ? theme.accentHex : theme.secondaryHex);
+            }
+            if (b.glowMat) b.glowMat.color.setHex(b.isAccent ? theme.accentHex : theme.secondaryHex);
+          });
+        }
+
+        if (latentField.wireMat) latentField.wireMat.color.setHex(theme.accentHex);
+        if (latentField.pointsMat) latentField.pointsMat.color.setHex(theme.accentHex);
+
+        if (synapseMatrix.lineMat) synapseMatrix.lineMat.color.setHex(theme.accentHex);
+        if (Array.isArray(synapseMatrix.nodes)) {
+          synapseMatrix.nodes.forEach((n, idx) => {
+            if (n && n.mat) {
+              n.mat.color.setHex(idx % 3 === 0 ? 0xffffff : theme.accentHex);
+              n.mat.emissive.setHex(theme.accentHex);
+            }
+          });
+        }
+
+        if (Array.isArray(ambientBalls)) {
+          ambientBalls.forEach((b) => {
+            if (!b) return;
+            if (b.mat) {
+              b.mat.color.setHex(b.isPrimary ? theme.accentHex : 0xe2e8f0);
+              b.mat.emissive.setHex(b.isPrimary ? theme.accentHex : theme.secondaryHex);
+            }
+            if (b.glowMat) b.glowMat.color.setHex(b.isPrimary ? theme.accentHex : theme.secondaryHex);
+          });
+        }
+      } catch (e) {
+        console.warn('Theme sync skipped:', e);
+      }
+    }
+
+    function setBackgroundMode(modeIndex, silent = false) {
+      state.bgMode = modeIndex;
+      const modeNames = ['01 // NEURAL CORE', '02 // LATENT FIELD', '03 // SYNAPSE MATRIX'];
+
+      modeGroups.forEach((grp, idx) => {
+        if (grp) grp.visible = idx === modeIndex;
+      });
+
+      document.querySelectorAll('.bg-mode-btn').forEach((btn, idx) => {
+        if (idx === modeIndex) {
+          btn.className = 'bg-mode-btn px-2.5 sm:px-3 py-1 rounded-full font-mono text-[9px] sm:text-[10px] tracking-wider uppercase transition-all text-ivory bg-white/10';
+        } else {
+          btn.className = 'bg-mode-btn px-2.5 sm:px-3 py-1 rounded-full font-mono text-[9px] sm:text-[10px] tracking-wider uppercase transition-all text-slateTech hover:text-ivory';
+        }
+      });
+
+      const readout = document.getElementById('overview-mode-readout');
+      if (readout) readout.textContent = modeNames[modeIndex] || modeNames[0];
+      if (!silent) playTactileClick(520 + modeIndex * 90, 0.03);
+    }
+
+    /**
+     * =========================================================================
+     * 4. 60FPS ANIMATION LOOP (3D WebGL + Waveform + Benchmark Telemetry Chart)
+     * =========================================================================
+     */
+    let lastFpsTime = performance.now();
+    let frameCount = 0;
+    const latencyHistory = Array.from({ length: 40 }, () => 13 + Math.random() * 4);
+    let lastChartPush = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const now = performance.now();
+      frameCount++;
+      if (now - lastFpsTime >= 500) {
+        const fps = Math.round((frameCount * 1000) / (now - lastFpsTime));
+        const fpsEl = document.getElementById('hud-fps');
+        if (fpsEl) fpsEl.textContent = Math.min(fps, 144);
+        frameCount = 0;
+        lastFpsTime = now;
+      }
+
+      // Smooth pointer parallax & orbit damping
+      state.mouse.x += (state.mouse.targetX - state.mouse.x) * 0.06;
+      state.mouse.y += (state.mouse.targetY - state.mouse.y) * 0.06;
+      state.orbit.rotX += (state.orbit.targetRotX - state.orbit.rotX) * 0.08;
+      state.orbit.rotY += (state.orbit.targetRotY - state.orbit.rotY) * 0.08;
+
+      // Smooth AI inference surge ramp
+      const surgeTarget = state.isProcessing ? 1 : 0;
+      state.aiSurge += (surgeTarget - state.aiSurge) * 0.06;
+
+      const t = clock ? clock.getElapsedTime() : now * 0.001;
+      const speedMult = (0.55 + state.params.depth * 0.72) * (1 + state.aiSurge * 1.45);
+      const turb = (0.045 + state.params.temp * 0.085) * (1 + state.aiSurge * 1.15);
+
+      if (webglActive && renderer && scene && camera && camera.position) {
+        try {
+          // Camera choreography lerp (subtle parallax framed around the right-side sphere)
+          const viewTarget = cameraTargets[state.currentView] || cameraTargets.overview;
+          const target = state.inspectMode
+            ? { x: getRightAnchorX() * 0.35, y: 0.05, z: 5.8 + state.orbit.zoom }
+            : viewTarget;
+
+          camera.position.x += (target.x + state.mouse.x * 0.28 - camera.position.x) * 0.04;
+          camera.position.y += (target.y - state.mouse.y * 0.22 - camera.position.y) * 0.04;
+          camera.position.z += (target.z - camera.position.z) * 0.04;
+
+          const lookTargetX = state.inspectMode ? getRightAnchorX() * 0.55 : getRightAnchorX() * 0.14;
+          camera.lookAt(lookTargetX, 0.05, 0);
+
+          // Animate Mode 0: Compact Right-Side Neural Core + Orbiting Balls
+          if (state.bgMode === 0 && neuralCore.group) {
+            neuralCore.group.rotation.y = t * 0.18 * speedMult + state.orbit.rotY;
+            neuralCore.group.rotation.x = Math.sin(t * 0.25) * 0.12 + state.orbit.rotX;
+
+            // Organic vertex displacement on compact core sphere
+            if (neuralCore.coreGeo && neuralCore.coreGeo.attributes && neuralCore.coreGeo.attributes.position && neuralCore.basePos) {
+              const posAttr = neuralCore.coreGeo.attributes.position;
+              const arr = posAttr.array;
+              const base = neuralCore.basePos;
+              for (let i = 0; i < arr.length; i += 3) {
+                const bx = base[i];
+                const by = base[i + 1];
+                const bz = base[i + 2];
+                const wave =
+                  Math.sin(bx * 3.1 + t * 1.6 * speedMult) *
+                  Math.cos(by * 3.1 - t * 1.3 * speedMult) *
+                  Math.sin(bz * 2.8 + t * 1.1);
+                const scale = 1 + wave * turb;
+                arr[i] = bx * scale;
+                arr[i + 1] = by * scale;
+                arr[i + 2] = bz * scale;
+              }
+              posAttr.needsUpdate = true;
+            }
+
+            if (neuralCore.coreMat) {
+              neuralCore.coreMat.emissiveIntensity = 0.24 + state.aiSurge * 0.55 + Math.sin(t * 2.2) * 0.05;
+            }
+
+            if (neuralCore.wireMesh && neuralCore.wireMesh.rotation) {
+              neuralCore.wireMesh.rotation.y = -t * 0.14 * speedMult;
+              neuralCore.wireMesh.rotation.z = t * 0.09 * speedMult;
+              const pulse = 1 + state.aiSurge * 0.12 + Math.sin(t * 1.8) * 0.02;
+              neuralCore.wireMesh.scale.setScalar(pulse);
+            }
+
+            if (Array.isArray(neuralCore.rings)) {
+              neuralCore.rings.forEach((r) => {
+                if (r && r.mesh && r.mesh.rotation) {
+                  r.mesh.rotation.z += 0.004 * r.speed * speedMult * 4;
+                }
+              });
+            }
+
+            // Continuous 3D orbital motion of the 18 glowing satellite balls around the right sphere
+            if (Array.isArray(neuralCore.orbitBalls)) {
+              neuralCore.orbitBalls.forEach((b) => {
+                if (!b || !b.mesh || !b.mesh.position) return;
+                const ang = b.angle + t * b.speed * (0.7 + state.params.depth * 0.55 + state.aiSurge * 0.9);
+                const r = b.orbitRadius * (1 + state.aiSurge * 0.14);
+                const x = Math.cos(ang) * r;
+                const z = Math.sin(ang) * r;
+                const y = Math.sin(ang * b.yFreq + b.inclination) * b.yAmp + Math.sin(b.inclination) * z * 0.45;
+                b.mesh.position.set(x, y, z);
+                const s = b.baseScale * (1 + Math.sin(t * 3 + b.angle) * 0.14 + state.aiSurge * 0.25);
+                b.mesh.scale.setScalar(s);
+              });
+            }
+
+            // Precision slider modulates halo particle cohesion
+            if (neuralCore.haloGeo && neuralCore.haloGeo.attributes && neuralCore.haloGeo.attributes.position && neuralCore.haloBase) {
+              const cohesion = 1.42 - state.params.precision * 0.48 + state.aiSurge * 0.16;
+              const hAttr = neuralCore.haloGeo.attributes.position;
+              const hArr = hAttr.array;
+              const hBase = neuralCore.haloBase;
+              for (let i = 0; i < hArr.length; i += 3) {
+                hArr[i] = hBase[i] * cohesion;
+                hArr[i + 1] = hBase[i + 1] * cohesion;
+                hArr[i + 2] = hBase[i + 2] * cohesion;
+              }
+              hAttr.needsUpdate = true;
+            }
+          }
+
+          // Animate Mode 1: Latent Field Wave Lattice
+          if (state.bgMode === 1 && latentField.group && latentField.geo && latentField.geo.attributes && latentField.geo.attributes.position && latentField.basePos) {
+            latentField.group.rotation.y = Math.sin(t * 0.18) * 0.18 + state.orbit.rotY;
+            latentField.group.rotation.x = state.orbit.rotX * 0.5;
+            const posAttr = latentField.geo.attributes.position;
+            const arr = posAttr.array;
+            const base = latentField.basePos;
+            for (let i = 0; i < arr.length; i += 3) {
+              const bx = base[i];
+              const by = base[i + 1];
+              const bz = base[i + 2];
+              const h = (Math.sin(bx * 1.15 + t * 1.4 * speedMult) + Math.cos(bz * 1.25 - t * 1.1 * speedMult)) * (0.24 + turb * 1.9);
+              arr[i + 1] = by + h;
+            }
+            posAttr.needsUpdate = true;
+          }
+
+          // Animate Mode 2: Synapse Matrix Constellation
+          if (state.bgMode === 2 && synapseMatrix.group) {
+            synapseMatrix.group.rotation.y = t * 0.22 * speedMult + state.orbit.rotY;
+            synapseMatrix.group.rotation.x = Math.sin(t * 0.2) * 0.16 + state.orbit.rotX;
+            if (Array.isArray(synapseMatrix.nodes)) {
+              synapseMatrix.nodes.forEach((n) => {
+                if (n && n.mesh && n.mesh.scale) {
+                  const s = 0.85 + Math.sin(t * 2.5 + n.phase) * 0.25 + state.aiSurge * 0.35;
+                  n.mesh.scale.setScalar(s);
+                }
+              });
+            }
+          }
+
+          // Animate Wide-Field Continuously Floating Glowing 3D Balls (always active!)
+          if (Array.isArray(ambientBalls)) {
+            const ballSpeed = 0.65 + state.params.depth * 0.45 + state.aiSurge * 0.85;
+            for (let i = 0; i < ambientBalls.length; i++) {
+              const b = ambientBalls[i];
+              if (!b || !b.mesh || !b.mesh.position) continue;
+              const x = b.baseX + Math.sin(t * b.freqX * ballSpeed + b.phase) * b.ampX;
+              const y = b.baseY + Math.cos(t * b.freqY * ballSpeed + b.phase * 1.3) * b.ampY;
+              const z = b.baseZ + Math.sin(t * b.freqZ * ballSpeed + b.phase * 0.7) * b.ampZ;
+              b.mesh.position.set(x, y, z);
+              const pulse = b.baseScale * (1 + Math.sin(t * 2.1 + b.phase) * 0.18 + state.aiSurge * 0.22);
+              b.mesh.scale.setScalar(pulse);
+            }
+          }
+
+          renderer.render(scene, camera);
+        } catch (err) {
+          console.warn('WebGL frame skipped:', err);
+        }
+      }
+
+      // Animate 2D Workspace Waveform Canvas
+      if (state.currentView === 'workspace') {
+        drawWaveform(t);
+      }
+
+      // Animate 2D Architecture Benchmark Telemetry Chart
+      if (state.currentView === 'architecture') {
+        if (now - lastChartPush > 260) {
+          const nextLatency = 11.5 + Math.sin(t * 1.4) * 2.2 + Math.random() * 2.8 + state.aiSurge * 4;
+          latencyHistory.push(nextLatency);
+          if (latencyHistory.length > 40) latencyHistory.shift();
+          const p95El = document.getElementById('chart-p95');
+          const tpsEl = document.getElementById('chart-tps');
+          if (p95El) p95El.textContent = nextLatency.toFixed(1) + 'ms';
+          if (tpsEl) tpsEl.textContent = Math.round(138 + Math.sin(t) * 14 + state.aiSurge * 25);
+          lastChartPush = now;
+        }
+        drawTelemetryChart();
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 5. 2D CANVAS VISUALIZATIONS (Waveform & Latency Benchmark Chart)
+     * =========================================================================
+     */
+    function resizeCanvas(canvas) {
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+    }
+
+    function drawWaveform(t) {
+      const canvas = document.getElementById('waveform-canvas');
+      if (!canvas) return;
+      if (canvas.width === 0) resizeCanvas(canvas);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const w = canvas.width;
+      const h = canvas.height;
+      const theme = APP_CONFIG.themes[APP_CONFIG.activeThemeKey];
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle horizontal center axis
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
+
+      // Primary neural signal wave
+      const amp = (h * 0.16 + state.params.temp * h * 0.1) * (1 + state.aiSurge * 0.85);
+      const freq = 0.022 + state.params.depth * 0.012;
+
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 3) {
+        const norm = x / w;
+        const envelope = Math.sin(norm * Math.PI);
+        const y =
+          h / 2 +
+          Math.sin(x * freq + t * (3.2 + state.aiSurge * 5)) * amp * envelope +
+          Math.cos(x * freq * 2.1 - t * 2.4) * (amp * 0.35) * envelope;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Faint secondary harmonic wave
+      ctx.strokeStyle = `rgba(${theme.accentRgb}, 0.28)`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 4) {
+        const norm = x / w;
+        const envelope = Math.sin(norm * Math.PI);
+        const y = h / 2 + Math.cos(x * freq * 1.4 - t * 2.8) * amp * 0.6 * envelope;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    function drawTelemetryChart() {
+      const canvas = document.getElementById('telemetry-chart');
+      if (!canvas) return;
+      if (canvas.width === 0) resizeCanvas(canvas);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const w = canvas.width;
+      const h = canvas.height;
+      const theme = APP_CONFIG.themes[APP_CONFIG.activeThemeKey];
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle architectural grid lines
+      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        const gy = (h / 4) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(w, gy);
+        ctx.stroke();
+      }
+
+      const maxVal = 26;
+      const stepX = w / (latencyHistory.length - 1);
+
+      // Area gradient fill
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, `rgba(${theme.accentRgb}, 0.26)`);
+      grad.addColorStop(1, `rgba(${theme.accentRgb}, 0.0)`);
+
+      ctx.beginPath();
+      latencyHistory.forEach((val, idx) => {
+        const x = idx * stepX;
+        const y = h - Math.min(0.92, val / maxVal) * h;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Stroke line
+      ctx.beginPath();
+      latencyHistory.forEach((val, idx) => {
+        const x = idx * stepX;
+        const y = h - Math.min(0.92, val / maxVal) * h;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    /**
+     * =========================================================================
+     * 6. UI NAVIGATION, THEME ADAPTER & KINETIC TEXT SCRAMBLE
+     * =========================================================================
+     */
+    function switchView(viewName) {
+      if (!['overview', 'workspace', 'architecture'].includes(viewName)) return;
+      state.currentView = viewName;
+      playTactileClick(620, 0.03);
+
+      // Update view panels with smooth fade
+      document.querySelectorAll('.spatial-view').forEach((sec) => {
+        sec.classList.remove('visible');
+        setTimeout(() => {
+          if (sec.id !== `view-${state.currentView}`) sec.classList.remove('active');
+        }, 250);
+      });
+
+      const targetSec = document.getElementById(`view-${viewName}`);
+      if (targetSec) {
+        targetSec.classList.add('active');
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            targetSec.classList.add('visible');
+            resizeCanvas(document.getElementById('waveform-canvas'));
+            resizeCanvas(document.getElementById('telemetry-chart'));
+          });
+        });
+      }
+
+      // Update nav pill active state
+      ['overview', 'workspace', 'architecture'].forEach((key) => {
+        const btn = document.getElementById(`nav-${key}`);
+        if (!btn) return;
+        if (key === viewName) {
+          btn.className = 'nav-pill px-2.5 sm:px-4 py-1.5 rounded-full font-mono text-[10px] sm:text-[11px] tracking-wider uppercase transition-all duration-300 text-ivory bg-white/10';
+        } else {
+          btn.className = 'nav-pill px-2.5 sm:px-4 py-1.5 rounded-full font-mono text-[10px] sm:text-[11px] tracking-wider uppercase transition-all duration-300 text-slateTech hover:text-ivory';
+        }
+      });
+    }
+
+    // Kinetic monospace text-scramble effect for the Hero Headline
+    let scrambleInterval = null;
+    function scrambleText(el, finalText) {
+      if (!el) return;
+      if (scrambleInterval) clearInterval(scrambleInterval);
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789//';
+      let iteration = 0;
+      const lines = finalText.split('\n');
+      const flatTarget = finalText;
+
+      scrambleInterval = setInterval(() => {
+        const rendered = flatTarget
+          .split('')
+          .map((ch, idx) => {
+            if (ch === '\n' || ch === ' ') return ch;
+            if (idx < iteration) return flatTarget[idx];
+            return chars[Math.floor(Math.random() * chars.length)];
+          })
+          .join('');
+        el.innerHTML = rendered.replace(/\n/g, '<br />');
+        iteration += 2.2;
+        if (iteration >= flatTarget.length) {
+          clearInterval(scrambleInterval);
+          el.innerHTML = lines.join('<br />');
+        }
+      }, 22);
+    }
+
+    function applyTheme(themeKey, isInitial = false) {
+      const theme = APP_CONFIG.themes[themeKey];
+      if (!theme) return;
+      APP_CONFIG.activeThemeKey = themeKey;
+
+      // Update CSS Custom Properties
+      document.documentElement.style.setProperty('--accent', theme.accent);
+      document.documentElement.style.setProperty('--accent-rgb', theme.accentRgb);
+
+      // Update HUD & Hero Copy
+      document.getElementById('hud-brand-name').textContent = theme.name;
+      document.getElementById('hud-domain-sub').textContent = theme.domain;
+      document.getElementById('hero-status-badge').textContent = theme.statusBadge;
+      document.getElementById('hero-subheadline').textContent = theme.subheadline;
+
+      const headlineEl = document.getElementById('hero-headline');
+      if (isInitial) {
+        headlineEl.innerHTML = theme.headline.replace(/\n/g, '<br />');
+      } else {
+        scrambleText(headlineEl, theme.headline);
+      }
+
+      // Update 3 Architectural Metrics
+      theme.metrics.forEach((m, i) => {
+        const n = i + 1;
+        document.getElementById(`metric-label-${n}`).textContent = m.label;
+        document.getElementById(`metric-val-${n}`).textContent = m.val;
+        document.getElementById(`metric-unit-${n}`).textContent = m.unit;
+        document.getElementById(`metric-desc-${n}`).textContent = m.desc;
+      });
+
+      // Render Workspace Quick Preset Chips
+      const chipsWrap = document.getElementById('preset-chips-container');
+      if (chipsWrap) {
+        chipsWrap.innerHTML = '';
+        theme.presets.forEach((preset) => {
+          const btn = document.createElement('button');
+          btn.className = 'px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 hover:border-white/25 text-[11px] font-mono text-slateTech hover:text-ivory transition-all text-left';
+          btn.textContent = preset;
+          btn.onclick = () => {
+            document.getElementById('prompt-input').value = preset;
+            handlePromptSubmit();
+          };
+          chipsWrap.appendChild(btn);
+        });
+      }
+
+      // Render Theme Drawer Presets List
+      renderThemeDrawerCards();
+
+      // Sync 3D WebGL scene lights & materials
+      syncWebGLTheme(theme);
+
+      if (!isInitial) {
+        playTactileClick(740, 0.04);
+        showToast(`Theme adapted: ${theme.label}`);
+      }
+    }
+
+    function renderThemeDrawerCards() {
+      const container = document.getElementById('theme-presets-list');
+      if (!container) return;
+      container.innerHTML = '';
+
+      Object.values(APP_CONFIG.themes).forEach((t) => {
+        const isActive = t.key === APP_CONFIG.activeThemeKey;
+        const card = document.createElement('button');
+        card.onclick = () => applyTheme(t.key);
+        card.className = `w-full text-left p-4 rounded-xl border transition-all duration-300 ${
+          isActive
+            ? 'bg-white/[0.07] border-white/30'
+            : 'bg-white/[0.02] border-white/10 hover:bg-white/[0.05] hover:border-white/20'
+        }`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between mb-1.5">
+            <div class="flex items-center gap-2.5">
+              <span class="w-2.5 h-2.5 rounded-full" style="background:${t.accent}; box-shadow: 0 0 10px ${t.accent};"></span>
+              <span class="font-display font-medium text-sm text-ivory">${t.name}</span>
+            </div>
+            <span class="font-mono text-[10px] tracking-widest uppercase ${isActive ? 'text-ivory' : 'text-slateTech'}">${isActive ? 'ACTIVE' : 'SELECT'}</span>
+          </div>
+          <div class="font-mono text-[10px] tracking-widest uppercase text-slateTech">${t.domain}</div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function toggleThemeDrawer(open) {
+      const drawer = document.getElementById('theme-drawer');
+      const backdrop = document.getElementById('theme-drawer-backdrop');
+      if (!drawer || !backdrop) return;
+
+      playTactileClick(open ? 680 : 480, 0.03);
+      if (open) {
+        backdrop.classList.remove('hidden');
+        requestAnimationFrame(() => {
+          backdrop.classList.remove('opacity-0');
+          drawer.classList.remove('translate-x-full');
+        });
+      } else {
+        backdrop.classList.add('opacity-0');
+        drawer.classList.add('translate-x-full');
+        setTimeout(() => backdrop.classList.add('hidden'), 320);
+      }
+    }
+
+    function toggleInspectMode() {
+      state.inspectMode = !state.inspectMode;
+      document.body.classList.toggle('inspect-mode', state.inspectMode);
+      const label = document.getElementById('inspect-label');
+      if (label) label.textContent = state.inspectMode ? 'EXIT 3D' : 'INSPECT 3D';
+      playTactileClick(state.inspectMode ? 820 : 520, 0.04);
+      if (state.inspectMode) {
+        showToast('Inspect 3D Active — Drag to orbit, scroll to zoom');
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 7. AI INFERENCE PIPELINE & WORKSPACE INTERACTIONS
+     * =========================================================================
+     */
+    // === PLUG YOUR REAL API HERE ===
+    async function runAIInference(prompt) {
+      const theme = APP_CONFIG.themes[APP_CONFIG.activeThemeKey];
+      return theme.mockResponse(prompt);
+    }
+
+    function setStageState(activeIdx) {
+      for (let i = 0; i < 4; i++) {
+        const el = document.getElementById(`stage-${i}`);
+        if (!el) continue;
+        const dot = el.querySelector('.stage-dot');
+        if (i < activeIdx) {
+          el.className = 'pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border accent-border accent-soft-bg transition-all';
+          if (dot) dot.className = 'stage-dot w-1.5 h-1.5 rounded-full accent-bg';
+        } else if (i === activeIdx) {
+          el.className = 'pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/30 bg-white/10 transition-all';
+          if (dot) dot.className = 'stage-dot w-1.5 h-1.5 rounded-full accent-bg animate-pulse-subtle';
+        } else {
+          el.className = 'pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all';
+          if (dot) dot.className = 'stage-dot w-1.5 h-1.5 rounded-full bg-white/20';
+        }
+      }
+    }
+
+    async function handlePromptSubmit() {
+      if (state.isProcessing) return;
+      const input = document.getElementById('prompt-input');
+      const prompt = (input ? input.value : '').trim();
+      if (!prompt) {
+        showToast('Enter a prompt or select a preset chip');
+        return;
+      }
+
+      state.isProcessing = true;
+      playTactileClick(760, 0.045);
+
+      const statusDot = document.getElementById('output-status-dot');
+      const headerLabel = document.getElementById('output-header-label');
+      const waveState = document.getElementById('waveform-state');
+      const outputBody = document.getElementById('output-body');
+      const outputFooter = document.getElementById('output-footer');
+
+      if (statusDot) statusDot.className = 'w-1.5 h-1.5 rounded-full accent-bg animate-pulse-subtle';
+      if (headerLabel) headerLabel.textContent = 'OUTPUT STREAM // PROCESSING';
+      if (waveState) waveState.textContent = 'SURGE ACTIVE';
+      if (outputFooter) outputFooter.classList.add('hidden');
+      if (outputBody) {
+        outputBody.innerHTML = `
+          <div class="space-y-3 py-6">
+            <div class="font-mono text-xs accent-text">Executing directive: "${escapeHTML(prompt)}"</div>
+            <div class="h-2 w-3/4 rounded bg-white/10 animate-pulse"></div>
+            <div class="h-2 w-1/2 rounded bg-white/10 animate-pulse"></div>
+          </div>
+        `;
+      }
+
+      // Walk through the 4 live pipeline stages
+      for (let stage = 0; stage < 4; stage++) {
+        setStageState(stage);
+        await new Promise((r) => setTimeout(r, 320 + stage * 90));
+      }
+      setStageState(4);
+
+      // Run modular inference function
+      const result = await runAIInference(prompt);
+      state.lastOutputJSON = {
+        timestamp: new Date().toISOString(),
+        theme: APP_CONFIG.activeThemeKey,
+        prompt,
+        params: { ...state.params },
+        result,
+      };
+
+      // Render structured streaming output
+      if (outputBody) {
+        outputBody.innerHTML = `
+          <div class="space-y-4">
+            <div class="font-mono text-[10px] tracking-widest uppercase text-white/40">DIRECTIVE // ${escapeHTML(prompt)}</div>
+            <p id="streamed-summary" class="text-sm text-ivory leading-relaxed"></p>
+            <div class="space-y-2 pt-1">
+              <div class="font-mono text-[10px] tracking-widest uppercase text-slateTech">VERIFIED INSIGHTS</div>
+              <ul class="space-y-2">
+                ${result.insights
+                  .map(
+                    (ins, i) => `
+                  <li class="flex items-start gap-2.5 text-xs text-slateTech bg-white/[0.03] border border-white/5 rounded-lg p-2.5">
+                    <span class="font-mono text-[10px] accent-text mt-0.5">0${i + 1}</span>
+                    <span class="text-ivory/90 leading-relaxed">${escapeHTML(ins)}</span>
+                  </li>
+                `
+                  )
+                  .join('')}
+              </ul>
+            </div>
+          </div>
+        `;
+
+        // Smooth word-by-word stream for summary text
+        const summaryEl = document.getElementById('streamed-summary');
+        const words = result.summary.split(' ');
+        for (let i = 0; i < words.length; i++) {
+          if (!summaryEl) break;
+          summaryEl.textContent += (i === 0 ? '' : ' ') + words[i];
+          await new Promise((r) => setTimeout(r, 22));
+        }
+      }
+
+      // Populate confidence bar & stats footer
+      if (outputFooter) {
+        outputFooter.classList.remove('hidden');
+        document.getElementById('confidence-value').textContent = `${result.confidence}%`;
+        requestAnimationFrame(() => {
+          document.getElementById('confidence-bar').style.width = `${result.confidence}%`;
+        });
+        document.getElementById('output-metrics-grid').innerHTML = result.stats
+          .map(
+            (s) => `
+          <div class="bg-white/[0.03] border border-white/10 rounded-lg px-3 py-2">
+            <div class="font-mono text-[9px] tracking-widest uppercase text-slateTech">${escapeHTML(s.label)}</div>
+            <div class="font-mono text-xs text-ivory mt-0.5">${escapeHTML(s.value)}</div>
+          </div>
+        `
+          )
+          .join('');
+      }
+
+      state.isProcessing = false;
+      if (statusDot) statusDot.className = 'w-1.5 h-1.5 rounded-full accent-bg';
+      if (headerLabel) headerLabel.textContent = 'OUTPUT STREAM // VERIFIED';
+      if (waveState) waveState.textContent = 'NOMINAL';
+      playTactileClick(920, 0.04);
+    }
+
+    function updateModelParams() {
+      state.params.temp = parseFloat(document.getElementById('slider-temp').value);
+      state.params.depth = parseFloat(document.getElementById('slider-depth').value);
+      state.params.precision = parseFloat(document.getElementById('slider-precision').value);
+
+      document.getElementById('val-temp').textContent = state.params.temp.toFixed(2);
+      document.getElementById('val-depth').textContent = state.params.depth.toFixed(2);
+      document.getElementById('val-precision').textContent = state.params.precision.toFixed(2);
+    }
+
+    function copyToClipboardFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+      } catch (e) { /* ignore */ }
+      document.body.removeChild(ta);
+    }
+
+    function copyOutput() {
+      if (!state.lastOutputJSON) {
+        showToast('No output available to copy');
+        return;
+      }
+      const text = `${state.lastOutputJSON.result.summary}\n\n- ${state.lastOutputJSON.result.insights.join('\n- ')}`;
+      copyToClipboardFallback(text);
+      showToast('Synthesis copied to clipboard');
+    }
+
+    function exportOutputJSON() {
+      if (!state.lastOutputJSON) {
+        showToast('Run an inference first to export JSON');
+        return;
+      }
+      const blob = new Blob([JSON.stringify(state.lastOutputJSON, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `synthesis-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Structured JSON exported');
+    }
+
+    function clearOutput() {
+      state.lastOutputJSON = null;
+      setStageState(-1);
+      document.getElementById('output-header-label').textContent = 'OUTPUT STREAM // IDLE';
+      document.getElementById('output-status-dot').className = 'w-1.5 h-1.5 rounded-full bg-white/30';
+      document.getElementById('output-footer').classList.add('hidden');
+      document.getElementById('confidence-bar').style.width = '0%';
+      document.getElementById('output-body').innerHTML = `
+        <div class="py-12 text-center space-y-2">
+          <div class="font-mono text-xs tracking-widest uppercase text-slateTech">AWAITING DIRECTIVE</div>
+          <p class="text-xs text-white/40 max-w-md mx-auto">Select a preset chip above or enter a custom prompt to trigger the live neural core surge and multi-stage inference stream.</p>
+        </div>
+      `;
+    }
+
+    function highlightFlow(idx) {
+      document.querySelectorAll('.arch-node').forEach((node, i) => {
+        if (idx >= 0 && i <= idx) node.classList.add('flow-active');
+        else node.classList.remove('flow-active');
+      });
+    }
+
+    function escapeHTML(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(message) {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const toast = document.createElement('div');
+      toast.className = 'glass-panel px-4 py-2.5 rounded-xl font-mono text-[11px] tracking-wider text-ivory border accent-border shadow-lg transform -translate-y-2 opacity-0 transition-all duration-300';
+      toast.textContent = message;
+      container.appendChild(toast);
+      requestAnimationFrame(() => {
+        toast.classList.remove('-translate-y-2', 'opacity-0');
+      });
+      setTimeout(() => {
+        toast.classList.add('-translate-y-2', 'opacity-0');
+        setTimeout(() => toast.remove(), 320);
+      }, 2600);
+    }
+
+    /**
+     * =========================================================================
+     * 8. MAGNETIC RETICLE CURSOR & 3D INSPECT ORBIT CONTROLS
+     * =========================================================================
+     */
+    function initCustomCursor() {
+      const finePointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+      const reticle = document.getElementById('cursor-reticle');
+      const dot = document.getElementById('cursor-dot');
+      if (!finePointer || !reticle || !dot) return;
+
+      document.body.classList.add('custom-cursor-active');
+      reticle.style.display = 'block';
+      dot.style.display = 'block';
+
+      let rx = window.innerWidth / 2;
+      let ry = window.innerHeight / 2;
+      let tx = rx;
+      let ty = ry;
+
+      window.addEventListener('mousemove', (e) => {
+        tx = e.clientX;
+        ty = e.clientY;
+        dot.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+
+        // Update normalized parallax mouse coords & bottom HUD readout
+        state.mouse.targetX = (e.clientX / window.innerWidth) * 2 - 1;
+        state.mouse.targetY = (e.clientY / window.innerHeight) * 2 - 1;
+
+        const cx = document.getElementById('hud-coord-x');
+        const cy = document.getElementById('hud-coord-y');
+        if (cx) cx.textContent = String(Math.round(e.clientX)).padStart(4, '0');
+        if (cy) cy.textContent = String(Math.round(e.clientY)).padStart(4, '0');
+
+        const interactive = e.target && e.target.closest('button, a, input, [role="button"]');
+        reticle.classList.toggle('is-hovering', Boolean(interactive));
+      });
+
+      function tickCursor() {
+        rx += (tx - rx) * 0.16;
+        ry += (ty - ry) * 0.16;
+        reticle.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
+        requestAnimationFrame(tickCursor);
+      }
+      tickCursor();
+    }
+
+    function initOrbitControls() {
+      const canvas = document.getElementById('webgl-canvas');
+      if (!canvas) return;
+
+      canvas.addEventListener('mousedown', (e) => {
+        if (!state.inspectMode) return;
+        state.orbit.isDragging = true;
+        state.orbit.prevX = e.clientX;
+        state.orbit.prevY = e.clientY;
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!state.inspectMode || !state.orbit.isDragging) return;
+        const dx = e.clientX - state.orbit.prevX;
+        const dy = e.clientY - state.orbit.prevY;
+        state.orbit.prevX = e.clientX;
+        state.orbit.prevY = e.clientY;
+        state.orbit.targetRotY += dx * 0.008;
+        state.orbit.targetRotX = Math.max(-1.1, Math.min(1.1, state.orbit.targetRotX + dy * 0.008));
+      });
+
+      window.addEventListener('mouseup', () => {
+        state.orbit.isDragging = false;
+      });
+
+      canvas.addEventListener('touchstart', (e) => {
+        if (!state.inspectMode || !e.touches[0]) return;
+        state.orbit.isDragging = true;
+        state.orbit.prevX = e.touches[0].clientX;
+        state.orbit.prevY = e.touches[0].clientY;
+      }, { passive: true });
+
+      canvas.addEventListener('touchmove', (e) => {
+        if (!state.inspectMode || !state.orbit.isDragging || !e.touches[0]) return;
+        const dx = e.touches[0].clientX - state.orbit.prevX;
+        const dy = e.touches[0].clientY - state.orbit.prevY;
+        state.orbit.prevX = e.touches[0].clientX;
+        state.orbit.prevY = e.touches[0].clientY;
+        state.orbit.targetRotY += dx * 0.01;
+        state.orbit.targetRotX = Math.max(-1.1, Math.min(1.1, state.orbit.targetRotX + dy * 0.01));
+      }, { passive: true });
+
+      window.addEventListener('touchend', () => {
+        state.orbit.isDragging = false;
+      });
+
+      canvas.addEventListener('wheel', (e) => {
+        if (!state.inspectMode) return;
+        state.orbit.zoom = Math.max(-2.2, Math.min(3.5, state.orbit.zoom + e.deltaY * 0.004));
+      }, { passive: true });
+
+      // Enter key runs prompt in Workspace
+      const promptInput = document.getElementById('prompt-input');
+      if (promptInput) {
+        promptInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') handlePromptSubmit();
+        });
+      }
+    }
+
+    // Resize handling
+    window.addEventListener('resize', () => {
+      if (webglActive && renderer && camera) {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        positionModeGroupsRight();
+      }
+      resizeCanvas(document.getElementById('waveform-canvas'));
+      resizeCanvas(document.getElementById('telemetry-chart'));
+    });
+
+    // Boot application on window.onload
+    window.onload = function () {
+      clock = typeof THREE !== 'undefined' ? new THREE.Clock() : null;
+      if (typeof THREE !== 'undefined') initWebGL();
+      applyTheme(APP_CONFIG.activeThemeKey, true);
+      initCustomCursor();
+      initOrbitControls();
+      resizeCanvas(document.getElementById('waveform-canvas'));
+      resizeCanvas(document.getElementById('telemetry-chart'));
+      animate();
+    };
+  </script>
+</body>
+</html>
