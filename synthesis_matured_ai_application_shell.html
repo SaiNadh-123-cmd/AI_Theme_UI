@@ -50,10 +50,10 @@
       --text-secondary: rgba(241, 245, 249, 0.92);
       --text-caption: #CBD5E1;
       --bg-deep: #06080B;
-      --bg-panel: rgba(10, 14, 20, 0.58);
-      --bg-panel-solid: rgba(11, 15, 20, 0.88);
-      --border-hairline: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.16);
+      --bg-panel: rgba(8, 12, 28, 0.84);
+      --bg-panel-solid: rgba(8, 12, 28, 0.94);
+      --border-hairline: rgba(148, 163, 184, 0.18);
+      --border-strong: rgba(148, 163, 184, 0.32);
       --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
     }
 
@@ -130,15 +130,50 @@
        FROSTED OBSIDIAN GLASS & ARCHITECTURAL SURFACES
        ========================================================================== */
     .glass-panel {
-      background: var(--bg-panel);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border: 1px solid var(--border-hairline);
+      background: rgba(8, 12, 28, 0.84);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
       transition: border-color 0.35s var(--ease-out-expo), transform 0.35s var(--ease-out-expo), background-color 0.35s var(--ease-out-expo);
     }
 
     .glass-panel:hover {
-      border-color: rgba(255, 255, 255, 0.14);
+      border-color: rgba(148, 163, 184, 0.32);
+    }
+
+    .pipeline-stage {
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      background: rgba(15, 23, 42, 0.55);
+    }
+    .pipeline-stage .stage-dot {
+      background-color: rgba(203, 213, 225, 0.45);
+    }
+    .pipeline-stage .stage-label {
+      color: #CBD5E1;
+    }
+    .pipeline-stage.is-done {
+      border-color: rgba(var(--accent-rgb), 0.48);
+      background: rgba(var(--accent-rgb), 0.12);
+    }
+    .pipeline-stage.is-done .stage-dot {
+      background-color: var(--accent-primary);
+    }
+    .pipeline-stage.is-done .stage-label {
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    .pipeline-stage.is-active {
+      border-color: var(--accent-primary);
+      background: rgba(var(--accent-rgb), 0.18);
+      box-shadow: 0 0 18px var(--accent-glow);
+    }
+    .pipeline-stage.is-active .stage-dot {
+      background-color: var(--accent-primary);
+      box-shadow: 0 0 8px var(--accent-primary);
+    }
+    .pipeline-stage.is-active .stage-label {
+      color: #FFFFFF;
+      font-weight: 600;
     }
 
     .accent-text { color: var(--accent-primary); }
@@ -361,8 +396,9 @@
 
     /* Architecture Flow Highlight */
     .arch-node.flow-active {
-      border-color: rgba(var(--accent-rgb), 0.65) !important;
-      background: rgba(var(--accent-rgb), 0.07) !important;
+      border-color: var(--accent-primary) !important;
+      background: rgba(8, 12, 28, 0.92) !important;
+      box-shadow: 0 0 24px var(--accent-glow);
     }
   </style>
 </head>
@@ -494,9 +530,9 @@
           <!-- Right Side Spacer for 3D Sculpture Breathing Room -->
           <div class="lg:col-span-5 hidden lg:flex flex-col items-end justify-end h-full pointer-events-none">
             <div class="glass-panel rounded-xl px-4 py-3 text-right max-w-[230px]">
-              <div class="font-mono text-[10px] tracking-widest uppercase text-slateTech">ACTIVE TOPOLOGY</div>
-              <div id="overview-mode-readout" class="font-mono text-xs tracking-wider uppercase accent-text mt-0.5">01 // NEURAL CORE</div>
-              <div class="font-mono text-[10px] text-white/40 mt-1">60FPS REAL-TIME WEBGL</div>
+              <div class="font-mono text-[10px] tracking-widest uppercase text-[#CBD5E1] font-semibold">ACTIVE TOPOLOGY</div>
+              <div id="overview-mode-readout" class="font-mono text-xs tracking-wider uppercase accent-text font-semibold mt-0.5">01 // NEURAL CORE</div>
+              <div class="font-mono text-[10px] text-[#CBD5E1] mt-1">60FPS REAL-TIME WEBGL</div>
             </div>
           </div>
         </div>
@@ -543,12 +579,12 @@
 
             <!-- Command Input Card -->
             <div class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4">
-              <div class="flex items-center justify-between">
+              <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <span class="w-2 h-2 rounded-full accent-bg"></span>
-                  <span class="font-mono text-[11px] tracking-[0.16em] uppercase text-slateTech">COMMAND // SYNTHESIS STUDIO</span>
+                  <span class="font-mono text-[11px] tracking-[0.16em] uppercase text-[#F8FAFC] font-semibold">COMMAND // SYNTHESIS STUDIO</span>
                 </div>
-                <span class="font-mono text-[10px] tracking-widest uppercase text-white/40">PRESS ENTER TO EXECUTE</span>
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text font-semibold">PRESS ENTER TO EXECUTE</span>
               </div>
 
               <!-- Prompt Bar -->
@@ -557,7 +593,7 @@
                   id="prompt-input"
                   type="text"
                   placeholder="Enter a directive, query, or system analysis prompt..."
-                  class="w-full bg-black/40 border border-white/10 focus:border-white/30 rounded-xl px-4 py-3.5 pr-28 text-sm text-ivory placeholder-slateTech/70 focus:outline-none transition-colors"
+                  class="w-full bg-[#040712]/70 border border-slate-400/25 focus:border-[var(--accent-primary)] rounded-xl px-4 py-3.5 pr-28 text-sm text-[#F8FAFC] placeholder-[#94A3B8] focus:outline-none transition-colors"
                 />
                 <button
                   id="btn-run-inference"
@@ -578,21 +614,21 @@
             <!-- Live Multi-Stage AI Execution Pipeline Indicator -->
             <div class="glass-panel rounded-xl px-4 py-3">
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div id="stage-0" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all">
-                  <span class="stage-dot w-1.5 h-1.5 rounded-full bg-white/20"></span>
-                  <span class="font-mono text-[10px] tracking-wider uppercase text-slateTech">01 PARSING</span>
+                <div id="stage-0" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-all">
+                  <span class="stage-dot w-1.5 h-1.5 rounded-full"></span>
+                  <span class="stage-label font-mono text-[10px] tracking-wider uppercase">01 PARSING</span>
                 </div>
-                <div id="stage-1" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all">
-                  <span class="stage-dot w-1.5 h-1.5 rounded-full bg-white/20"></span>
-                  <span class="font-mono text-[10px] tracking-wider uppercase text-slateTech">02 EMBEDDING</span>
+                <div id="stage-1" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-all">
+                  <span class="stage-dot w-1.5 h-1.5 rounded-full"></span>
+                  <span class="stage-label font-mono text-[10px] tracking-wider uppercase">02 EMBEDDING</span>
                 </div>
-                <div id="stage-2" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all">
-                  <span class="stage-dot w-1.5 h-1.5 rounded-full bg-white/20"></span>
-                  <span class="font-mono text-[10px] tracking-wider uppercase text-slateTech">03 SYNTHESIS</span>
+                <div id="stage-2" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-all">
+                  <span class="stage-dot w-1.5 h-1.5 rounded-full"></span>
+                  <span class="stage-label font-mono text-[10px] tracking-wider uppercase">03 SYNTHESIS</span>
                 </div>
-                <div id="stage-3" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all">
-                  <span class="stage-dot w-1.5 h-1.5 rounded-full bg-white/20"></span>
-                  <span class="font-mono text-[10px] tracking-wider uppercase text-slateTech">04 VERIFIED</span>
+                <div id="stage-3" class="pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-all">
+                  <span class="stage-dot w-1.5 h-1.5 rounded-full"></span>
+                  <span class="stage-label font-mono text-[10px] tracking-wider uppercase">04 VERIFIED</span>
                 </div>
               </div>
             </div>
@@ -600,32 +636,32 @@
             <!-- Structured AI Output Stream Card -->
             <div class="glass-panel rounded-2xl p-5 min-h-[260px] flex flex-col justify-between">
               <div>
-                <div class="flex items-center justify-between pb-3 mb-4 border-b border-white/10">
+                <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-400/20">
                   <div class="flex items-center gap-2">
-                    <span id="output-status-dot" class="w-1.5 h-1.5 rounded-full bg-white/30"></span>
-                    <span id="output-header-label" class="font-mono text-[11px] tracking-[0.15em] uppercase text-slateTech">OUTPUT STREAM // IDLE</span>
+                    <span id="output-status-dot" class="w-1.5 h-1.5 rounded-full bg-slate-300/60"></span>
+                    <span id="output-header-label" class="font-mono text-[11px] tracking-[0.15em] uppercase text-[#F8FAFC] font-semibold">OUTPUT STREAM // IDLE</span>
                   </div>
                   <div class="flex items-center gap-2">
-                    <button onclick="copyOutput()" class="px-2.5 py-1 rounded-md border border-white/10 hover:border-white/25 font-mono text-[10px] tracking-wider uppercase text-slateTech hover:text-ivory transition-colors">COPY</button>
-                    <button onclick="exportOutputJSON()" class="px-2.5 py-1 rounded-md border border-white/10 hover:border-white/25 font-mono text-[10px] tracking-wider uppercase text-slateTech hover:text-ivory transition-colors">EXPORT JSON</button>
-                    <button onclick="clearOutput()" class="px-2.5 py-1 rounded-md border border-white/10 hover:border-white/25 font-mono text-[10px] tracking-wider uppercase text-slateTech hover:text-ivory transition-colors">CLEAR</button>
+                    <button onclick="copyOutput()" class="px-2.5 py-1 rounded-md border border-slate-400/25 hover:border-[var(--accent-primary)] font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hover:text-white transition-colors">COPY</button>
+                    <button onclick="exportOutputJSON()" class="px-2.5 py-1 rounded-md border border-slate-400/25 hover:border-[var(--accent-primary)] font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hover:text-white transition-colors">EXPORT JSON</button>
+                    <button onclick="clearOutput()" class="px-2.5 py-1 rounded-md border border-slate-400/25 hover:border-[var(--accent-primary)] font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hover:text-white transition-colors">CLEAR</button>
                   </div>
                 </div>
 
                 <!-- Dynamic Output Body -->
                 <div id="output-body" class="space-y-4">
                   <div class="py-12 text-center space-y-2">
-                    <div class="font-mono text-xs tracking-widest uppercase text-slateTech">AWAITING DIRECTIVE</div>
-                    <p class="text-xs text-white/40 max-w-md mx-auto">Select a preset chip above or enter a custom prompt to trigger the live neural core surge and multi-stage inference stream.</p>
+                    <div class="font-mono text-xs tracking-widest uppercase text-[#F8FAFC] font-semibold">AWAITING DIRECTIVE</div>
+                    <p class="text-xs text-[#CBD5E1] max-w-md mx-auto leading-relaxed">Select a preset chip above or enter a custom prompt to trigger the live neural core surge and multi-stage inference stream.</p>
                   </div>
                 </div>
               </div>
 
               <!-- Confidence & Structured Telemetry Footer (Hidden until response) -->
-              <div id="output-footer" class="hidden mt-5 pt-4 border-t border-white/10 space-y-3">
+              <div id="output-footer" class="hidden mt-5 pt-4 border-t border-slate-400/20 space-y-3">
                 <div class="flex items-center justify-between text-xs">
-                  <span class="font-mono text-[10px] tracking-widest uppercase text-slateTech">CONFIDENCE SCORE</span>
-                  <span id="confidence-value" class="font-mono text-xs accent-text">98.4%</span>
+                  <span class="font-mono text-[10px] tracking-widest uppercase text-[#F1F5F9] font-semibold">CONFIDENCE SCORE</span>
+                  <span id="confidence-value" class="font-mono text-xs accent-text font-semibold">98.4%</span>
                 </div>
                 <div class="w-full h-1 bg-white/10 rounded-full overflow-hidden">
                   <div id="confidence-bar" class="h-full accent-bg transition-all duration-700" style="width: 0%"></div>
@@ -642,49 +678,49 @@
             <!-- Live Mini-Waveform Canvas -->
             <div class="glass-panel rounded-2xl p-4 space-y-3">
               <div class="flex items-center justify-between">
-                <span class="font-mono text-[10px] tracking-[0.16em] uppercase text-slateTech">NEURAL ACTIVITY // WAVEFORM</span>
-                <span id="waveform-state" class="font-mono text-[10px] tracking-widest uppercase accent-text">NOMINAL</span>
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase text-[#F8FAFC] font-semibold">NEURAL ACTIVITY // WAVEFORM</span>
+                <span id="waveform-state" class="font-mono text-[10px] tracking-widest uppercase accent-text font-semibold">NOMINAL</span>
               </div>
-              <div class="h-24 w-full rounded-xl bg-black/40 border border-white/5 overflow-hidden relative">
+              <div class="h-24 w-full rounded-xl bg-[#040712]/70 border border-slate-400/15 overflow-hidden relative">
                 <canvas id="waveform-canvas" class="w-full h-full block"></canvas>
               </div>
             </div>
 
             <!-- Model Parameter Sliders (Directly modulate 3D WebGL Background!) -->
             <div class="glass-panel rounded-2xl p-4 sm:p-5 space-y-5">
-              <div class="flex items-center justify-between border-b border-white/10 pb-3">
-                <span class="font-mono text-[10px] tracking-[0.16em] uppercase text-slateTech">MODEL PARAMETERS</span>
-                <span class="font-mono text-[10px] text-white/40">LIVE 3D SYNC</span>
+              <div class="flex items-center justify-between border-b border-slate-400/20 pb-3">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase text-[#F8FAFC] font-semibold">MODEL PARAMETERS</span>
+                <span class="font-mono text-[10px] accent-text font-semibold">LIVE 3D SYNC</span>
               </div>
 
               <!-- Temperature -> Controls 3D Turbulence / Displacement -->
               <div class="space-y-2">
                 <div class="flex justify-between font-mono text-[11px]">
-                  <span class="text-slateTech uppercase">TEMPERATURE</span>
-                  <span id="val-temp" class="accent-text">0.65</span>
+                  <span class="text-[#F1F5F9] font-semibold uppercase">TEMPERATURE</span>
+                  <span id="val-temp" class="accent-text font-semibold">0.65</span>
                 </div>
                 <input id="slider-temp" type="range" min="0.1" max="1.5" step="0.05" value="0.65" class="tech-slider" oninput="updateModelParams()" />
-                <div class="text-[10px] text-white/35 font-mono">Modulates neural turbulence &amp; vertex flux</div>
+                <div class="text-[11px] text-[#CBD5E1] font-mono">Modulates neural turbulence &amp; vertex flux</div>
               </div>
 
               <!-- Depth -> Controls 3D Rotation Velocity -->
               <div class="space-y-2">
                 <div class="flex justify-between font-mono text-[11px]">
-                  <span class="text-slateTech uppercase">REASONING DEPTH</span>
-                  <span id="val-depth" class="accent-text">0.80</span>
+                  <span class="text-[#F1F5F9] font-semibold uppercase">REASONING DEPTH</span>
+                  <span id="val-depth" class="accent-text font-semibold">0.80</span>
                 </div>
                 <input id="slider-depth" type="range" min="0.2" max="2.0" step="0.05" value="0.80" class="tech-slider" oninput="updateModelParams()" />
-                <div class="text-[10px] text-white/35 font-mono">Modulates orbital velocity &amp; layer recursion</div>
+                <div class="text-[11px] text-[#CBD5E1] font-mono">Modulates orbital velocity &amp; layer recursion</div>
               </div>
 
               <!-- Precision -> Controls Particle Halo Cohesion -->
               <div class="space-y-2">
                 <div class="flex justify-between font-mono text-[11px]">
-                  <span class="text-slateTech uppercase">PRECISION</span>
-                  <span id="val-precision" class="accent-text">0.92</span>
+                  <span class="text-[#F1F5F9] font-semibold uppercase">PRECISION</span>
+                  <span id="val-precision" class="accent-text font-semibold">0.92</span>
                 </div>
                 <input id="slider-precision" type="range" min="0.3" max="1.0" step="0.02" value="0.92" class="tech-slider" oninput="updateModelParams()" />
-                <div class="text-[10px] text-white/35 font-mono">Modulates synaptic halo cohesion</div>
+                <div class="text-[11px] text-[#CBD5E1] font-mono">Modulates synaptic halo cohesion</div>
               </div>
             </div>
           </div>
@@ -701,48 +737,48 @@
           <!-- Header -->
           <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
-              <div class="font-mono text-[10px] tracking-[0.18em] uppercase accent-text">03 // SYSTEM ARCHITECTURE</div>
-              <h2 class="font-display text-2xl sm:text-3xl font-medium text-ivory mt-1">Modular Plug-and-Play Pipeline</h2>
+              <div class="font-mono text-[10px] tracking-[0.18em] uppercase accent-text font-semibold">03 // SYSTEM ARCHITECTURE</div>
+              <h2 class="font-display text-2xl sm:text-3xl font-medium text-[#F8FAFC] mt-1">Modular Plug-and-Play Pipeline</h2>
             </div>
-            <div class="font-mono text-[11px] text-slateTech">HOVER NODES TO TRACE DATA FLOW</div>
+            <div class="font-mono text-[11px] text-[#CBD5E1]">HOVER NODES TO TRACE DATA FLOW</div>
           </div>
 
           <!-- 4-Stage Interactive Architecture Pipeline -->
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="arch-node glass-panel rounded-2xl p-5 space-y-3 cursor-default" onmouseenter="highlightFlow(0)" onmouseleave="highlightFlow(-1)">
               <div class="flex items-center justify-between">
-                <span class="font-mono text-[10px] tracking-widest uppercase accent-text">LAYER 01</span>
-                <span class="font-mono text-[10px] text-white/40">REST / WS</span>
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text font-semibold">LAYER 01</span>
+                <span class="font-mono text-[10px] accent-text font-semibold px-2 py-0.5 rounded accent-soft-bg border accent-border">REST / WS</span>
               </div>
-              <h3 class="font-display text-lg font-medium text-ivory">INGESTION LAYER</h3>
-              <p class="text-xs text-slateTech leading-relaxed">Normalizes multimodal inputs, prompt directives, and structured payloads with zero-copy validation.</p>
+              <h3 class="font-display text-lg font-medium text-[#F8FAFC]">INGESTION LAYER</h3>
+              <p class="text-xs text-[#CBD5E1] leading-relaxed">Normalizes multimodal inputs, prompt directives, and structured payloads with zero-copy validation.</p>
             </div>
 
             <div class="arch-node glass-panel rounded-2xl p-5 space-y-3 cursor-default" onmouseenter="highlightFlow(1)" onmouseleave="highlightFlow(-1)">
               <div class="flex items-center justify-between">
-                <span class="font-mono text-[10px] tracking-widest uppercase accent-text">LAYER 02</span>
-                <span class="font-mono text-[10px] text-white/40">LLM / RAG</span>
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text font-semibold">LAYER 02</span>
+                <span class="font-mono text-[10px] accent-text font-semibold px-2 py-0.5 rounded accent-soft-bg border accent-border">LLM / RAG</span>
               </div>
-              <h3 class="font-display text-lg font-medium text-ivory">AI ENGINE</h3>
-              <p class="text-xs text-slateTech leading-relaxed">Swappable inference adapter supporting Gemini, OpenAI, or local FastAPI / Ollama endpoints.</p>
+              <h3 class="font-display text-lg font-medium text-[#F8FAFC]">AI ENGINE</h3>
+              <p class="text-xs text-[#CBD5E1] leading-relaxed">Swappable inference adapter supporting Gemini, OpenAI, or local FastAPI / Ollama endpoints.</p>
             </div>
 
             <div class="arch-node glass-panel rounded-2xl p-5 space-y-3 cursor-default" onmouseenter="highlightFlow(2)" onmouseleave="highlightFlow(-1)">
               <div class="flex items-center justify-between">
-                <span class="font-mono text-[10px] tracking-widest uppercase accent-text">LAYER 03</span>
-                <span class="font-mono text-[10px] text-white/40">SCHEMA</span>
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text font-semibold">LAYER 03</span>
+                <span class="font-mono text-[10px] accent-text font-semibold px-2 py-0.5 rounded accent-soft-bg border accent-border">SCHEMA</span>
               </div>
-              <h3 class="font-display text-lg font-medium text-ivory">GUARDRAIL / EVAL</h3>
-              <p class="text-xs text-slateTech leading-relaxed">Enforces deterministic JSON schemas, confidence scoring, and real-time hallucination checks.</p>
+              <h3 class="font-display text-lg font-medium text-[#F8FAFC]">GUARDRAIL / EVAL</h3>
+              <p class="text-xs text-[#CBD5E1] leading-relaxed">Enforces deterministic JSON schemas, confidence scoring, and real-time hallucination checks.</p>
             </div>
 
             <div class="arch-node glass-panel rounded-2xl p-5 space-y-3 cursor-default" onmouseenter="highlightFlow(3)" onmouseleave="highlightFlow(-1)">
               <div class="flex items-center justify-between">
-                <span class="font-mono text-[10px] tracking-widest uppercase accent-text">LAYER 04</span>
-                <span class="font-mono text-[10px] text-white/40">SSE / UI</span>
+                <span class="font-mono text-[10px] tracking-widest uppercase accent-text font-semibold">LAYER 04</span>
+                <span class="font-mono text-[10px] accent-text font-semibold px-2 py-0.5 rounded accent-soft-bg border accent-border">SSE / UI</span>
               </div>
-              <h3 class="font-display text-lg font-medium text-ivory">OUTPUT STREAM</h3>
-              <p class="text-xs text-slateTech leading-relaxed">Reactive UI renderer synchronized with the 60fps WebGL neural core and telemetry HUD.</p>
+              <h3 class="font-display text-lg font-medium text-[#F8FAFC]">OUTPUT STREAM</h3>
+              <p class="text-xs text-[#CBD5E1] leading-relaxed">Reactive UI renderer synchronized with the 60fps WebGL neural core and telemetry HUD.</p>
             </div>
           </div>
 
@@ -752,15 +788,15 @@
             <div class="lg:col-span-7 glass-panel rounded-2xl p-5 space-y-4">
               <div class="flex items-center justify-between">
                 <div>
-                  <div class="font-mono text-[10px] tracking-[0.16em] uppercase text-slateTech">LIVE TELEMETRY // BENCHMARK</div>
-                  <div class="font-display text-base font-medium text-ivory mt-0.5">Inference Latency &amp; Throughput</div>
+                  <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">LIVE TELEMETRY // BENCHMARK</div>
+                  <div class="font-display text-base font-medium text-[#F8FAFC] mt-0.5">Inference Latency &amp; Throughput</div>
                 </div>
                 <div class="flex items-center gap-4 font-mono text-[11px]">
-                  <div><span class="text-slateTech">P95:</span> <span id="chart-p95" class="accent-text">14.2ms</span></div>
-                  <div><span class="text-slateTech">TPS:</span> <span id="chart-tps" class="text-ivory">142</span></div>
+                  <div><span class="text-[#CBD5E1]">P95:</span> <span id="chart-p95" class="accent-text font-semibold">14.2ms</span></div>
+                  <div><span class="text-[#CBD5E1]">TPS:</span> <span id="chart-tps" class="text-[#F8FAFC] font-semibold">142</span></div>
                 </div>
               </div>
-              <div class="h-48 w-full rounded-xl bg-black/40 border border-white/5 overflow-hidden">
+              <div class="h-48 w-full rounded-xl bg-[#040712]/70 border border-slate-400/15 overflow-hidden">
                 <canvas id="telemetry-chart" class="w-full h-full block"></canvas>
               </div>
             </div>
@@ -768,15 +804,15 @@
             <!-- Developer Swap Guide Card -->
             <div class="lg:col-span-5 glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4">
               <div class="space-y-2">
-                <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text">HACKATHON READY // SWAP GUIDE</div>
-                <h3 class="font-display text-lg font-medium text-ivory">Wire Your Backend in 60 Seconds</h3>
-                <p class="text-xs text-slateTech leading-relaxed">
-                  All copy, domain presets, and accent colors live inside <code class="text-ivory bg-white/10 px-1.5 py-0.5 rounded">APP_CONFIG</code>. To connect a real API, replace the single async function:
+                <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">HACKATHON READY // SWAP GUIDE</div>
+                <h3 class="font-display text-lg font-medium text-[#F8FAFC]">Wire Your Backend in 60 Seconds</h3>
+                <p class="text-xs text-[#CBD5E1] leading-relaxed">
+                  All copy, domain presets, and accent colors live inside <code class="text-[#F8FAFC] bg-white/10 px-1.5 py-0.5 rounded">APP_CONFIG</code>. To connect a real API, replace the single async function:
                 </p>
               </div>
 
-              <pre class="bg-black/60 border border-white/10 rounded-xl p-3.5 font-mono text-[11px] text-slateTech overflow-x-auto leading-relaxed"><code><span class="text-white/40">// 1. Edit APP_CONFIG at top of &lt;script&gt;</span>
-<span class="accent-text">async function</span> <span class="text-ivory">runAIInference</span>(prompt) {
+              <pre class="bg-[#040712]/80 border border-slate-400/20 rounded-xl p-3.5 font-mono text-[11px] text-[#CBD5E1] overflow-x-auto leading-relaxed"><code><span class="text-[#94A3B8]">// 1. Edit APP_CONFIG at top of &lt;script&gt;</span>
+<span class="accent-text">async function</span> <span class="text-[#F8FAFC]">runAIInference</span>(prompt) {
   <span class="accent-text">const</span> res = <span class="accent-text">await</span> fetch(<span class="text-emerald-400">'/api/infer'</span>, {
     method: <span class="text-emerald-400">'POST'</span>,
     body: JSON.stringify({ prompt })
@@ -784,9 +820,9 @@
   <span class="accent-text">return await</span> res.json();
 }</code></pre>
 
-              <div class="flex items-center justify-between text-[11px] font-mono text-white/40">
+              <div class="flex items-center justify-between text-[11px] font-mono text-[#CBD5E1]">
                 <span>ZERO BUILD STEP</span>
-                <span>SINGLE-FILE PORTABLE</span>
+                <span class="accent-text font-semibold">SINGLE-FILE PORTABLE</span>
               </div>
             </div>
           </div>
@@ -2015,7 +2051,7 @@
         chipsWrap.innerHTML = '';
         theme.presets.forEach((preset) => {
           const btn = document.createElement('button');
-          btn.className = 'px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 hover:border-white/25 text-[11px] font-mono text-slateTech hover:text-ivory transition-all text-left';
+          btn.className = 'px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-slate-400/20 hover:border-[var(--accent-primary)] text-[11px] font-mono text-[#E2E8F0] hover:text-white transition-all text-left';
           btn.textContent = preset;
           btn.onclick = () => {
             document.getElementById('prompt-input').value = preset;
@@ -2111,15 +2147,14 @@
         const el = document.getElementById(`stage-${i}`);
         if (!el) continue;
         const dot = el.querySelector('.stage-dot');
+        el.classList.remove('is-done', 'is-active');
+        if (dot) dot.classList.remove('animate-pulse-subtle');
+
         if (i < activeIdx) {
-          el.className = 'pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border accent-border accent-soft-bg transition-all';
-          if (dot) dot.className = 'stage-dot w-1.5 h-1.5 rounded-full accent-bg';
+          el.classList.add('is-done');
         } else if (i === activeIdx) {
-          el.className = 'pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/30 bg-white/10 transition-all';
-          if (dot) dot.className = 'stage-dot w-1.5 h-1.5 rounded-full accent-bg animate-pulse-subtle';
-        } else {
-          el.className = 'pipeline-stage flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-white/5 bg-white/[0.02] transition-all';
-          if (dot) dot.className = 'stage-dot w-1.5 h-1.5 rounded-full bg-white/20';
+          el.classList.add('is-active');
+          if (dot) dot.classList.add('animate-pulse-subtle');
         }
       }
     }
@@ -2177,17 +2212,17 @@
       if (outputBody) {
         outputBody.innerHTML = `
           <div class="space-y-4">
-            <div class="font-mono text-[10px] tracking-widest uppercase text-white/40">DIRECTIVE // ${escapeHTML(prompt)}</div>
-            <p id="streamed-summary" class="text-sm text-ivory leading-relaxed"></p>
+            <div class="font-mono text-[10px] tracking-widest uppercase text-[#CBD5E1]">DIRECTIVE // ${escapeHTML(prompt)}</div>
+            <p id="streamed-summary" class="text-sm text-[#F8FAFC] leading-relaxed"></p>
             <div class="space-y-2 pt-1">
-              <div class="font-mono text-[10px] tracking-widest uppercase text-slateTech">VERIFIED INSIGHTS</div>
+              <div class="font-mono text-[10px] tracking-widest uppercase accent-text font-semibold">VERIFIED INSIGHTS</div>
               <ul class="space-y-2">
                 ${result.insights
                   .map(
                     (ins, i) => `
-                  <li class="flex items-start gap-2.5 text-xs text-slateTech bg-white/[0.03] border border-white/5 rounded-lg p-2.5">
-                    <span class="font-mono text-[10px] accent-text mt-0.5">0${i + 1}</span>
-                    <span class="text-ivory/90 leading-relaxed">${escapeHTML(ins)}</span>
+                  <li class="flex items-start gap-2.5 text-xs bg-[#040712]/60 border border-slate-400/20 rounded-lg p-2.5">
+                    <span class="font-mono text-[10px] accent-text font-semibold mt-0.5">0${i + 1}</span>
+                    <span class="text-[#E2E8F0] leading-relaxed">${escapeHTML(ins)}</span>
                   </li>
                 `
                   )
@@ -2217,9 +2252,9 @@
         document.getElementById('output-metrics-grid').innerHTML = result.stats
           .map(
             (s) => `
-          <div class="bg-white/[0.03] border border-white/10 rounded-lg px-3 py-2">
-            <div class="font-mono text-[9px] tracking-widest uppercase text-slateTech">${escapeHTML(s.label)}</div>
-            <div class="font-mono text-xs text-ivory mt-0.5">${escapeHTML(s.value)}</div>
+          <div class="bg-[#040712]/60 border border-slate-400/20 rounded-lg px-3 py-2">
+            <div class="font-mono text-[9px] tracking-widest uppercase text-[#CBD5E1]">${escapeHTML(s.label)}</div>
+            <div class="font-mono text-xs text-[#F8FAFC] font-semibold mt-0.5">${escapeHTML(s.value)}</div>
           </div>
         `
           )
@@ -2290,8 +2325,8 @@
       document.getElementById('confidence-bar').style.width = '0%';
       document.getElementById('output-body').innerHTML = `
         <div class="py-12 text-center space-y-2">
-          <div class="font-mono text-xs tracking-widest uppercase text-slateTech">AWAITING DIRECTIVE</div>
-          <p class="text-xs text-white/40 max-w-md mx-auto">Select a preset chip above or enter a custom prompt to trigger the live neural core surge and multi-stage inference stream.</p>
+          <div class="font-mono text-xs tracking-widest uppercase text-[#F8FAFC] font-semibold">AWAITING DIRECTIVE</div>
+          <p class="text-xs text-[#CBD5E1] max-w-md mx-auto leading-relaxed">Select a preset chip above or enter a custom prompt to trigger the live neural core surge and multi-stage inference stream.</p>
         </div>
       `;
     }
