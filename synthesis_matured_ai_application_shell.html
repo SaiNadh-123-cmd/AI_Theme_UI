@@ -42,7 +42,13 @@
        ========================================================================== */
     :root {
       --accent: #38BDF8;
+      --accent-primary: #38BDF8;
+      --accent-secondary: #818CF8;
       --accent-rgb: 56, 189, 248;
+      --accent-glow: rgba(56, 189, 248, 0.38);
+      --text-primary: #FFFFFF;
+      --text-secondary: rgba(241, 245, 249, 0.92);
+      --text-caption: #CBD5E1;
       --bg-deep: #06080B;
       --bg-panel: rgba(10, 14, 20, 0.58);
       --bg-panel-solid: rgba(11, 15, 20, 0.88);
@@ -135,11 +141,74 @@
       border-color: rgba(255, 255, 255, 0.14);
     }
 
-    .accent-text { color: var(--accent); }
-    .accent-bg { background-color: var(--accent); }
+    .accent-text { color: var(--accent-primary); }
+    .accent-bg { background-color: var(--accent-primary); }
     .accent-border { border-color: rgba(var(--accent-rgb), 0.45); }
     .accent-soft-bg { background-color: rgba(var(--accent-rgb), 0.1); }
-    .accent-glow { box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.18); }
+    .accent-glow { box-shadow: 0 0 24px var(--accent-glow); }
+
+    /* ==========================================================================
+       HIGH-CONTRAST HERO TYPOGRAPHY, SCRIM & TELEMETRY GLASS BACKING
+       ========================================================================== */
+    .hero-text-scrim {
+      position: relative;
+      z-index: 1;
+    }
+
+    .hero-text-scrim::before {
+      content: "";
+      position: absolute;
+      inset: -3rem -4rem -3rem -3rem;
+      z-index: -1;
+      pointer-events: none;
+      background: radial-gradient(
+        ellipse 82% 76% at 34% 50%,
+        rgba(4, 7, 20, 0.84) 0%,
+        rgba(4, 7, 20, 0.54) 48%,
+        rgba(4, 7, 20, 0) 82%
+      );
+    }
+
+    .hero-headline-primary {
+      color: var(--text-primary);
+      text-shadow: 0 2px 24px rgba(4, 7, 20, 0.75), 0 0 32px rgba(var(--accent-rgb), 0.16);
+    }
+
+    .hero-headline-accent {
+      background: linear-gradient(115deg, var(--text-primary) 8%, var(--accent-primary) 58%, var(--accent-secondary) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      filter: drop-shadow(0 0 18px var(--accent-glow));
+    }
+
+    .hero-subheadline-copy {
+      color: var(--text-secondary);
+      text-shadow: 0 2px 12px rgba(4, 7, 20, 0.85);
+    }
+
+    .telemetry-bar {
+      background: rgba(6, 10, 25, 0.65);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 12px 36px rgba(2, 5, 16, 0.45);
+    }
+
+    .telemetry-label {
+      color: var(--accent-primary);
+      text-shadow: 0 0 14px var(--accent-glow);
+    }
+
+    .telemetry-value {
+      color: var(--text-primary);
+      text-shadow: 0 2px 12px rgba(4, 7, 20, 0.75);
+    }
+
+    .telemetry-caption {
+      color: var(--text-caption);
+      text-shadow: 0 1px 8px rgba(4, 7, 20, 0.75);
+    }
 
     /* ==========================================================================
        CUSTOM MAGNETIC RETICLE CURSOR (Desktop only)
@@ -297,7 +366,7 @@
     }
   </style>
 </head>
-<body class="selection:bg-sky-500/30 selection:text-white">
+<body class="min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-white">
 
   <!-- ========================================================================
        UPLOADED BACKGROUND IMAGE + TRANSPARENT 3D WEBGL CANVAS & OVERLAYS
@@ -382,29 +451,29 @@
   <!-- ========================================================================
        MAIN SPATIAL VIEWPORT CONTAINER
        ======================================================================== -->
-  <main class="relative z-20 ui-layer ui-fade-target min-h-screen flex flex-col justify-center pt-32 md:pt-24 pb-28 px-4 sm:px-8">
+  <main class="relative z-20 ui-layer ui-fade-target flex-1 flex flex-col justify-start lg:justify-center pt-28 md:pt-24 pb-6 md:pb-8 px-4 sm:px-8">
     <div class="max-w-7xl w-full mx-auto">
 
       <!-- ====================================================================
            VIEW 01 // OVERVIEW (Cinematic Editorial Landing)
            ==================================================================== -->
       <section id="view-overview" class="spatial-view active visible">
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center lg:min-h-[54vh]">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center lg:min-h-[42vh]">
           <!-- Asymmetrical Left Editorial Column (Generous negative space on right for 3D core) -->
-          <div class="lg:col-span-7 space-y-6">
+          <div class="lg:col-span-7 space-y-6 hero-text-scrim">
             <!-- Status Badge -->
             <div class="inline-flex items-center gap-2.5 px-3 py-1 rounded-full glass-panel">
               <span class="w-1.5 h-1.5 rounded-full accent-bg animate-pulse-subtle"></span>
-              <span id="hero-status-badge" class="font-mono text-[11px] tracking-[0.18em] uppercase text-slateTech">SYSTEM READY // V2.6</span>
+              <span id="hero-status-badge" class="font-mono text-[11px] tracking-[0.18em] uppercase text-[color:var(--text-secondary)]">SYSTEM READY // V2.6</span>
             </div>
 
             <!-- Kinetic Scramble Headline -->
-            <h1 id="hero-headline" class="font-display font-medium text-4xl sm:text-6xl lg:text-[4.25rem] leading-[1.03] tracking-[-0.03em] text-ivory">
-              Neural Intelligence,<br />Engineered for Clarity.
+            <h1 id="hero-headline" class="hero-headline-primary font-display font-medium text-4xl sm:text-6xl lg:text-[4.25rem] leading-[1.03] tracking-[-0.03em]">
+              Neural Intelligence,<br /><span class="hero-headline-accent">Engineered for Clarity.</span>
             </h1>
 
             <!-- Concise Value Statement -->
-            <p id="hero-subheadline" class="text-slateTech text-base sm:text-lg max-w-xl leading-relaxed font-light">
+            <p id="hero-subheadline" class="hero-subheadline-copy text-base sm:text-lg max-w-xl leading-relaxed font-normal">
               A theme-agnostic, real-time AI application shell built with a reactive WebGL neural core and modular inference pipeline. Swap domain logic, branding, and live APIs in seconds.
             </p>
 
@@ -433,32 +502,32 @@
         </div>
 
         <!-- Bottom Architectural 3-Column Spec Strip -->
-        <div class="mt-8 lg:mt-10 pt-6 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-6">
-          <div class="space-y-1">
-            <div id="metric-label-1" class="font-mono text-[10px] tracking-[0.18em] uppercase text-slateTech">01 // INFERENCE LATENCY</div>
+        <div class="relative z-20 mt-8 lg:mt-10 telemetry-bar rounded-2xl p-5 sm:px-6 sm:py-5 grid grid-cols-1 sm:grid-cols-3 gap-5 sm:gap-6">
+          <div class="space-y-1.5">
+            <div id="metric-label-1" class="telemetry-label font-mono text-[10px] tracking-[0.18em] uppercase font-medium">01 // INFERENCE LATENCY</div>
             <div class="flex items-baseline gap-2">
-              <span id="metric-val-1" class="font-display text-2xl sm:text-3xl font-medium text-ivory">14.2</span>
+              <span id="metric-val-1" class="telemetry-value font-display text-2xl sm:text-3xl font-medium">14.2</span>
               <span id="metric-unit-1" class="font-mono text-xs accent-text">ms</span>
             </div>
-            <div id="metric-desc-1" class="text-xs text-slateTech">Streaming edge-ready pipeline</div>
+            <div id="metric-desc-1" class="telemetry-caption text-xs">Streaming edge-ready pipeline</div>
           </div>
 
-          <div class="space-y-1 sm:border-l sm:border-white/10 sm:pl-6">
-            <div id="metric-label-2" class="font-mono text-[10px] tracking-[0.18em] uppercase text-slateTech">02 // CONTEXT PIPELINE</div>
+          <div class="space-y-1.5 sm:border-l sm:border-white/10 sm:pl-6">
+            <div id="metric-label-2" class="telemetry-label font-mono text-[10px] tracking-[0.18em] uppercase font-medium">02 // CONTEXT PIPELINE</div>
             <div class="flex items-baseline gap-2">
-              <span id="metric-val-2" class="font-display text-2xl sm:text-3xl font-medium text-ivory">128</span>
+              <span id="metric-val-2" class="telemetry-value font-display text-2xl sm:text-3xl font-medium">128</span>
               <span id="metric-unit-2" class="font-mono text-xs accent-text">K TOKENS</span>
             </div>
-            <div id="metric-desc-2" class="text-xs text-slateTech">Multi-stage semantic retrieval</div>
+            <div id="metric-desc-2" class="telemetry-caption text-xs">Multi-stage semantic retrieval</div>
           </div>
 
-          <div class="space-y-1 sm:border-l sm:border-white/10 sm:pl-6">
-            <div id="metric-label-3" class="font-mono text-[10px] tracking-[0.18em] uppercase text-slateTech">03 // NEURAL PRECISION</div>
+          <div class="space-y-1.5 sm:border-l sm:border-white/10 sm:pl-6">
+            <div id="metric-label-3" class="telemetry-label font-mono text-[10px] tracking-[0.18em] uppercase font-medium">03 // NEURAL PRECISION</div>
             <div class="flex items-baseline gap-2">
-              <span id="metric-val-3" class="font-display text-2xl sm:text-3xl font-medium text-ivory">99.4</span>
+              <span id="metric-val-3" class="telemetry-value font-display text-2xl sm:text-3xl font-medium">99.4</span>
               <span id="metric-unit-3" class="font-mono text-xs accent-text">%</span>
             </div>
-            <div id="metric-desc-3" class="text-xs text-slateTech">Verified structured output layer</div>
+            <div id="metric-desc-3" class="telemetry-caption text-xs">Verified structured output layer</div>
           </div>
         </div>
       </section>
@@ -731,7 +800,7 @@
   <!-- ========================================================================
        BOTTOM FLOATING HUD: 3D MODE SELECTOR & TELEMETRY COORDINATES
        ======================================================================== -->
-  <footer class="fixed bottom-0 left-0 right-0 z-30 px-4 sm:px-8 py-3 sm:py-4 pointer-events-none bg-gradient-to-t from-obsidian/85 via-obsidian/40 to-transparent">
+  <footer class="relative md:sticky bottom-0 left-0 right-0 z-30 mt-auto px-4 sm:px-8 py-3 sm:py-4 pointer-events-none bg-gradient-to-t from-obsidian/90 via-obsidian/55 to-transparent">
     <div class="max-w-7xl mx-auto flex items-center justify-center sm:justify-between gap-4">
 
       <!-- Bottom-Left: 3 Switchable Generative AI Background Modes -->
@@ -811,7 +880,12 @@
           domain: 'GENERAL AI SHELL',
           label: 'SYNTHESIS // GENERAL AI',
           accent: '#38BDF8',
+          accentSecondary: '#818CF8',
           accentRgb: '56, 189, 248',
+          accentGlow: 'rgba(56, 189, 248, 0.38)',
+          textPrimary: '#FFFFFF',
+          textSecondary: 'rgba(241, 245, 249, 0.92)',
+          textCaption: '#CBD5E1',
           accentHex: 0x38bdf8,
           secondaryHex: 0x818cf8,
           statusBadge: 'SYSTEM READY // V2.6',
@@ -849,7 +923,12 @@
           domain: 'CYBER & SAFETY',
           label: 'AEGIS // CYBER & SAFETY',
           accent: '#10B981',
+          accentSecondary: '#34D399',
           accentRgb: '16, 185, 129',
+          accentGlow: 'rgba(16, 185, 129, 0.38)',
+          textPrimary: '#FFFFFF',
+          textSecondary: 'rgba(241, 245, 249, 0.92)',
+          textCaption: '#CBD5E1',
           accentHex: 0x10b981,
           secondaryHex: 0x34d399,
           statusBadge: 'PERIMETER ACTIVE // ZERO-TRUST',
@@ -887,7 +966,12 @@
           domain: 'BIO & MEDTECH',
           label: 'AURA // BIO & MEDTECH',
           accent: '#F59E0B',
+          accentSecondary: '#FBBF24',
           accentRgb: '245, 158, 11',
+          accentGlow: 'rgba(245, 158, 11, 0.38)',
+          textPrimary: '#FFFFFF',
+          textSecondary: 'rgba(241, 245, 249, 0.92)',
+          textCaption: '#CBD5E1',
           accentHex: 0xf59e0b,
           secondaryHex: 0xfbbf24,
           statusBadge: 'CLINICAL CORE // HIPAA-READY',
@@ -925,7 +1009,12 @@
           domain: 'FINTECH & DATA',
           label: 'QUANTUM // FINTECH & DATA',
           accent: '#818CF8',
+          accentSecondary: '#A5B4FC',
           accentRgb: '129, 140, 248',
+          accentGlow: 'rgba(129, 140, 248, 0.42)',
+          textPrimary: '#FFFFFF',
+          textSecondary: 'rgba(241, 245, 249, 0.92)',
+          textCaption: '#CBD5E1',
           accentHex: 0x818cf8,
           secondaryHex: 0xa5b4fc,
           statusBadge: 'LEDGER SYNC // REAL-TIME',
@@ -1849,6 +1938,12 @@
       });
     }
 
+    function formatHeadlineHTML(text) {
+      const lines = text.split('\n');
+      if (lines.length <= 1) return escapeHTML(text);
+      return `${escapeHTML(lines[0])}<br /><span class="hero-headline-accent">${escapeHTML(lines.slice(1).join(' '))}</span>`;
+    }
+
     // Kinetic monospace text-scramble effect for the Hero Headline
     let scrambleInterval = null;
     function scrambleText(el, finalText) {
@@ -1856,7 +1951,6 @@
       if (scrambleInterval) clearInterval(scrambleInterval);
       const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789//';
       let iteration = 0;
-      const lines = finalText.split('\n');
       const flatTarget = finalText;
 
       scrambleInterval = setInterval(() => {
@@ -1868,11 +1962,11 @@
             return chars[Math.floor(Math.random() * chars.length)];
           })
           .join('');
-        el.innerHTML = rendered.replace(/\n/g, '<br />');
+        el.innerHTML = formatHeadlineHTML(rendered);
         iteration += 2.2;
         if (iteration >= flatTarget.length) {
           clearInterval(scrambleInterval);
-          el.innerHTML = lines.join('<br />');
+          el.innerHTML = formatHeadlineHTML(finalText);
         }
       }, 22);
     }
@@ -1882,9 +1976,16 @@
       if (!theme) return;
       APP_CONFIG.activeThemeKey = themeKey;
 
-      // Update CSS Custom Properties
-      document.documentElement.style.setProperty('--accent', theme.accent);
-      document.documentElement.style.setProperty('--accent-rgb', theme.accentRgb);
+      // Update CSS Custom Properties (accent, glow, and high-contrast text tokens)
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--accent', theme.accent);
+      rootStyle.setProperty('--accent-primary', theme.accent);
+      rootStyle.setProperty('--accent-secondary', theme.accentSecondary || theme.accent);
+      rootStyle.setProperty('--accent-rgb', theme.accentRgb);
+      rootStyle.setProperty('--accent-glow', theme.accentGlow || `rgba(${theme.accentRgb}, 0.38)`);
+      rootStyle.setProperty('--text-primary', theme.textPrimary || '#FFFFFF');
+      rootStyle.setProperty('--text-secondary', theme.textSecondary || 'rgba(241, 245, 249, 0.92)');
+      rootStyle.setProperty('--text-caption', theme.textCaption || '#CBD5E1');
 
       // Update HUD & Hero Copy
       document.getElementById('hud-brand-name').textContent = theme.name;
@@ -1894,7 +1995,7 @@
 
       const headlineEl = document.getElementById('hero-headline');
       if (isInitial) {
-        headlineEl.innerHTML = theme.headline.replace(/\n/g, '<br />');
+        headlineEl.innerHTML = formatHeadlineHTML(theme.headline);
       } else {
         scrambleText(headlineEl, theme.headline);
       }
