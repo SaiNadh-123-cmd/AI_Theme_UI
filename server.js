@@ -238,12 +238,24 @@ app.get('/api/health', async (_req, res) => {
   });
 });
 
+function resolveAppFile(relPath) {
+  const candidates = [
+    path.join(__dirname, relPath),
+    path.join(process.cwd(), relPath),
+    path.join(__dirname, 'public', relPath),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[0];
+}
+
 app.get(['/signin', '/signup'], (_req, res) => {
-  res.sendFile(path.join(__dirname, 'auth.html'));
+  res.sendFile(resolveAppFile('auth.html'));
 });
 
 app.get('/shell', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'synthesis_matured_ai_application_shell.html'));
+  res.sendFile(resolveAppFile('synthesis_matured_ai_application_shell.html'));
 });
 
 app.get(['/', '/dashboard'], async (req, res) => {
@@ -255,7 +267,7 @@ app.get(['/', '/dashboard'], async (req, res) => {
     clearSessionCookie(res);
     return res.redirect('/signin');
   }
-  return res.sendFile(path.join(__dirname, 'factoryguard.html'));
+  return res.sendFile(resolveAppFile('factoryguard.html'));
 });
 
 // =========================================================================
@@ -599,7 +611,10 @@ app.post('/api/csv/preview', requireAuth, requireRole('manager', 'supervisor'), 
 });
 
 app.post('/api/csv/load-edge-sample', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
-  const samplePath = path.join(__dirname, 'data', 'factoryguard_edge_cases.csv');
+  const samplePath = resolveAppFile(path.join('data', 'factoryguard_edge_cases.csv'));
+  if (!fs.existsSync(samplePath)) {
+    return res.status(404).json({ error: 'Sample edge-case CSV dataset not found in deployment bundle.' });
+  }
   const csvText = fs.readFileSync(samplePath, 'utf8');
   const state = await store.getFactoryState(req.user.factory_code);
   const known = new Set((state.machines || []).map((m) => m.id));
@@ -1553,7 +1568,14 @@ app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'su
   res.json({ ok: true, parsed, report });
 });
 
+app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.static(__dirname));
+
+app.use((err, _req, res, _next) => {
+  console.error('Serverless/Express error:', err);
+  if (res.headersSent) return;
+  res.status(500).json({ error: err?.message || 'Internal server error' });
+});
 
 async function startServer() {
   await ensureInitialized();

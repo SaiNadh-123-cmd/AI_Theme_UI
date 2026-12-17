@@ -3,8 +3,7 @@
   "version": 2,
   "functions": {
     "api/index.js": {
-      "maxDuration": 30,
-      "includeFiles": "{auth.html,factoryguard.html,synthesis_matured_ai_application_shell.html,data/factoryguard_edge_cases.csv,db/schema.sql,Theme_logo.png,Artificial-Intelligence-MS_7-week-scaled.jpeg,gemini_generated_video_461f6ba7.mp4,src/**}"
+      "includeFiles": "{auth.html,factoryguard.html,synthesis_matured_ai_application_shell.html,data/**,db/**,src/**}"
     }
   },
   "rewrites": [

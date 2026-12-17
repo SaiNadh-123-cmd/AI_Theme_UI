@@ -79,6 +79,7 @@ async function callConfiguredLlmJson(systemPrompt, payloadObj, forceRetry = fals
         const resp = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(4500),
           body: JSON.stringify({
             contents: [{ parts: [{ text: `${systemPrompt}\n\nVALIDATED_INPUT:\n${payload}` }] }],
             generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
@@ -112,6 +113,7 @@ async function callConfiguredLlmJson(systemPrompt, payloadObj, forceRetry = fals
     try {
       const resp = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
+        signal: AbortSignal.timeout(4500),
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${openaiKey}`,
