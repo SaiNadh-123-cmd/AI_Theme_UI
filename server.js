@@ -1569,7 +1569,6 @@ app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'su
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
-app.use(express.static(__dirname));
 
 app.use((err, _req, res, _next) => {
   console.error('Serverless/Express error:', err);

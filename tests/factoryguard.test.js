@@ -429,6 +429,8 @@ test('7. Vercel Serverless Entrypoint (api/index.js) & vercel.json Configuration
     const port = srv.address().port;
     const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json());
     assert.equal(health.ok, true);
+    const rootRes = await fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual' });
+    assert.equal(rootRes.status, 302);
     const signinRes = await fetch(`http://127.0.0.1:${port}/signin`);
     assert.equal(signinRes.status, 200);
     const html = await signinRes.text();
