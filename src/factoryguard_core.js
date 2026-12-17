@@ -16,6 +16,19 @@ const {
 const { SCENARIOS } = require('./engines/scenarios');
 
 const ROOT_DIR = path.join(__dirname, '..');
+const AUTH_HTML_PATH = path.join(__dirname, '..', 'auth.html');
+const DASHBOARD_HTML_PATH = path.join(__dirname, '..', 'factoryguard.html');
+const SHELL_HTML_PATH = path.join(__dirname, '..', 'synthesis_matured_ai_application_shell.html');
+const EDGE_CSV_PATH = path.join(__dirname, '..', 'data', 'factoryguard_edge_cases.csv');
+
+function readBundledFile(literalPath, relFallback) {
+  for (const p of [literalPath, path.join(ROOT_DIR, relFallback), path.join(process.cwd(), relFallback)]) {
+    try {
+      if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
+    } catch (_) {}
+  }
+  return null;
+}
 
 const app = express();
 app.set('trust proxy', 1);
@@ -240,24 +253,18 @@ app.get('/api/health', async (_req, res) => {
   });
 });
 
-function resolveAppFile(relPath) {
-  const candidates = [
-    path.join(ROOT_DIR, relPath),
-    path.join(process.cwd(), relPath),
-    path.join(ROOT_DIR, 'public', relPath),
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  return candidates[0];
-}
+app.get('/favicon.ico', (_req, res) => res.status(204).end());
 
 app.get(['/signin', '/signup'], (_req, res) => {
-  res.sendFile(resolveAppFile('auth.html'));
+  const html = readBundledFile(AUTH_HTML_PATH, 'auth.html');
+  if (!html) return res.status(500).json({ error: 'auth.html not found in deployment bundle.' });
+  return res.type('html').send(html);
 });
 
 app.get('/shell', (_req, res) => {
-  res.sendFile(resolveAppFile('synthesis_matured_ai_application_shell.html'));
+  const html = readBundledFile(SHELL_HTML_PATH, 'synthesis_matured_ai_application_shell.html');
+  if (!html) return res.status(500).json({ error: 'synthesis_matured_ai_application_shell.html not found.' });
+  return res.type('html').send(html);
 });
 
 app.get(['/', '/dashboard'], async (req, res) => {
@@ -269,7 +276,9 @@ app.get(['/', '/dashboard'], async (req, res) => {
     clearSessionCookie(res);
     return res.redirect('/signin');
   }
-  return res.sendFile(resolveAppFile('factoryguard.html'));
+  const html = readBundledFile(DASHBOARD_HTML_PATH, 'factoryguard.html');
+  if (!html) return res.status(500).json({ error: 'factoryguard.html not found in deployment bundle.' });
+  return res.type('html').send(html);
 });
 
 // =========================================================================
@@ -613,11 +622,10 @@ app.post('/api/csv/preview', requireAuth, requireRole('manager', 'supervisor'), 
 });
 
 app.post('/api/csv/load-edge-sample', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
-  const samplePath = resolveAppFile(path.join('data', 'factoryguard_edge_cases.csv'));
-  if (!fs.existsSync(samplePath)) {
+  const csvText = readBundledFile(EDGE_CSV_PATH, 'data/factoryguard_edge_cases.csv');
+  if (!csvText) {
     return res.status(404).json({ error: 'Sample edge-case CSV dataset not found in deployment bundle.' });
   }
-  const csvText = fs.readFileSync(samplePath, 'utf8');
   const state = await store.getFactoryState(req.user.factory_code);
   const known = new Set((state.machines || []).map((m) => m.id));
   const parsed = parseCsvDataset(csvText, { knownMachines: known });
