@@ -1,0 +1,1557 @@
+require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const { StorageManager, verifyPassword } = require('./src/store');
+const { CSV_TEMPLATE, parseCsvDataset, serializeValidatedCsv } = require('./src/engines/csvParser');
+const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./src/engines/riskEngine');
+const { generateExplanation, fetchTataLiveDemandRate } = require('./src/engines/aiEngine');
+const {
+  executeAutonomousIncidentDecision,
+  checkExpiredIncidentSlas,
+  rebalanceLiveDemand,
+  processTechnicianQueryUpdate,
+  computeCsvFuturePredictions,
+} = require('./src/engines/autonomousEngine');
+const { SCENARIOS } = require('./src/engines/scenarios');
+
+const app = express();
+const PORT = Number(process.env.PORT || 8765);
+const SESSION_COOKIE = 'fg_sid';
+const MANAGER_AUTH_CODE = String(process.env.MANAGER_AUTH_CODE || '98857368').trim();
+const store = new StorageManager();
+
+app.use(express.json({ limit: '4mb' }));
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader) return out;
+  cookieHeader.split(';').forEach((part) => {
+    const idx = part.indexOf('=');
+    if (idx === -1) return;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  });
+  return out;
+}
+
+function setSessionCookie(res, token) {
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 60 * 60}`
+  );
+}
+
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+function sanitizeUser(u) {
+  return {
+    id: u.id,
+    role: u.role,
+    factoryCode: u.factory_code,
+    employeeId: u.employee_id || null,
+    email: u.email || null,
+    fullName: u.full_name,
+    sector: u.sector || null,
+    skills: u.skills || [],
+    shift: u.shift || 'Day',
+  };
+}
+
+async function requireAuth(req, res, next) {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[SESSION_COOKIE];
+  if (!token) return res.status(401).json({ error: 'Authentication required.' });
+  const user = await store.getUserBySession(token);
+  if (!user) {
+    clearSessionCookie(res);
+    return res.status(401).json({ error: 'Session expired or invalid.' });
+  }
+  req.user = user;
+  req.sessionToken = token;
+  next();
+}
+
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res.status(403).json({ error: `Forbidden: requires role ${roles.join(' or ')}.` });
+    }
+    next();
+  };
+}
+
+function computeSectorSummary(state, evaluation) {
+  return (state.sectors || []).map((sec) => {
+    const secOrders = evaluation.orderAssessments.filter((o) => o.sector === sec.name);
+    const secWorkers = (state.workers || []).filter((w) => w.sector === sec.name && w.attendance === 'Present');
+    const availableBySkill = {};
+    secWorkers.forEach((w) => {
+      if (w.availability === 'Available') {
+        availableBySkill[w.skill] = (availableBySkill[w.skill] || 0) + 1;
+      }
+    });
+
+    const missingSkills = [];
+    let requiredTotal = 0;
+    let availableMatching = 0;
+    Object.entries(sec.requiredSkills || {}).forEach(([skill, reqCount]) => {
+      requiredTotal += reqCount;
+      const have = availableBySkill[skill] || 0;
+      availableMatching += Math.min(reqCount, have);
+      if (have < reqCount) {
+        missingSkills.push({ skill, required: reqCount, available: have, missing: reqCount - have });
+      }
+    });
+
+    const planned = secOrders.reduce((s, o) => s + (o.plannedQty || 0), 0) || sec.productionTarget || 0;
+    const completed = secOrders.reduce((s, o) => s + (o.actualQty || 0), 0) || sec.completedQty || 0;
+    const completionPct = planned > 0 ? Math.min(100, Math.round((completed / planned) * 1000) / 10) : 0;
+    const secRisks = evaluation.risks.filter((r) => r.sector === sec.name && r.status !== 'Nominal');
+
+    return {
+      ...sec,
+      assignedWorkersCount: secWorkers.length,
+      requiredWorkersCount: requiredTotal,
+      availableQualifiedCount: availableMatching,
+      missingSkills,
+      plannedQty: planned,
+      completedQty: completed,
+      completionPct,
+      activeIssuesCount: (state.sectorIssues || []).filter((i) => i.sector === sec.name && i.status !== 'Resolved').length + secRisks.length,
+      riskStatus: secRisks.some((r) => r.status === 'Critical')
+        ? 'Critical'
+        : secRisks.some((r) => r.status === 'High')
+          ? 'High'
+          : secRisks.length > 0
+            ? 'Medium'
+            : 'Nominal',
+    };
+  });
+}
+
+function computeBusinessImpact(state, evaluation) {
+  const alerts = evaluation.risks.filter((r) => r.status !== 'Nominal');
+  const criticalCount = alerts.filter((r) => r.status === 'Critical').length;
+  const actions = state.actions || [];
+  const ackedCount = actions.filter((a) => a.status !== 'Pending').length;
+  const completedActions = actions.filter((a) => a.status === 'Completed').length;
+
+  const qtyAtRisk = evaluation.orderAssessments
+    .filter((o) => o.maxRiskScore >= state.thresholds.highCutoff)
+    .reduce((sum, o) => sum + (o.remainingQty || 0), 0);
+
+  const estimatedValueAtRiskUsd = evaluation.orderAssessments
+    .filter((o) => o.maxRiskScore >= state.thresholds.highCutoff)
+    .reduce((sum, o) => sum + (o.estimatedValueAtRiskUsd || 0), 0);
+
+  const totalDefects = evaluation.orderAssessments.reduce((s, o) => s + (o.defects || 0), 0);
+  const totalOutput = evaluation.orderAssessments.reduce((s, o) => s + (o.actualQty || 0), 0);
+  const overallDefectRatePct = totalOutput > 0 ? Math.round((totalDefects / totalOutput) * 10000) / 100 : null;
+
+  const resolvedEscalations = (state.escalations || []).filter((e) => e.status === 'Resolved');
+  const responseDurations = actions
+    .map((a) => {
+      const ack = (a.history || []).find((h) => h.status === 'Acknowledged');
+      if (!ack) return null;
+      return Math.max(0, Math.round((Date.parse(ack.at) - Date.parse(a.createdAt)) / 60000));
+    })
+    .filter((v) => v !== null);
+  const observedAvgAckMins = responseDurations.length
+    ? Math.round((responseDurations.reduce((a, b) => a + b, 0) / responseDurations.length) * 10) / 10
+    : null;
+
+  const baselineMins = state.outcomes?.baselineAvgResponseMins || 42;
+  const responseReductionPct =
+    observedAvgAckMins !== null && baselineMins > 0
+      ? Math.round(((baselineMins - observedAvgAckMins) / baselineMins) * 1000) / 10
+      : null;
+
+  return {
+    isSimulatedScenario: Boolean(state.activeScenario),
+    scenarioName: state.activeScenario || null,
+    observed: {
+      disruptionsDetected: alerts.length,
+      criticalRisksUnresolved: criticalCount,
+      alertsAcknowledged: ackedCount,
+      actionsCompleted: completedActions,
+      totalActions: actions.length,
+      defectQuantity: totalDefects,
+      defectRatePct: overallDefectRatePct,
+      materialShortfallUnits: evaluation.orderAssessments.reduce((s, o) => s + (o.matShortfall || 0), 0),
+      workforceShortfallCount: evaluation.orderAssessments.reduce((s, o) => s + (o.workersShortfall || 0), 0),
+    },
+    estimated: {
+      productionQuantityAtRisk: qtyAtRisk,
+      estimatedOrderValueAtRiskUsd: estimatedValueAtRiskUsd,
+      note: 'Estimated potential exposure from remaining open units; NOT realized financial savings or loss.',
+    },
+    realized: {
+      resolvedEscalationsCount: resolvedEscalations.length,
+      observedAvgAckMinutes: observedAvgAckMins,
+      baselineAvgResponseMinutes: baselineMins,
+      responseTimeImprovementPct: responseReductionPct,
+      calculationStatus:
+        observedAvgAckMins === null
+          ? 'Unavailable — Acknowledge at least one action to measure actual response latency vs baseline.'
+          : 'Measured from persisted action acknowledgement timestamps.',
+    },
+  };
+}
+
+// =========================================================================
+// HEALTH & PUBLIC PAGES
+// =========================================================================
+app.get('/api/health', async (_req, res) => {
+  res.json({
+    ok: true,
+    storage: store.getStatus(),
+    aiConfigured: Boolean(String(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || '').trim()),
+  });
+});
+
+app.get(['/signin', '/signup'], (_req, res) => {
+  res.sendFile(path.join(__dirname, 'auth.html'));
+});
+
+app.get('/shell', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'synthesis_matured_ai_application_shell.html'));
+});
+
+app.get(['/', '/dashboard'], async (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[SESSION_COOKIE];
+  if (!token) return res.redirect('/signin');
+  const user = await store.getUserBySession(token);
+  if (!user) {
+    clearSessionCookie(res);
+    return res.redirect('/signin');
+  }
+  return res.sendFile(path.join(__dirname, 'factoryguard.html'));
+});
+
+// =========================================================================
+// AUTHENTICATION & REGISTRATION (Worker / Supervisor / Manager)
+// =========================================================================
+app.post('/api/auth/signup', async (req, res) => {
+  const role = ['worker', 'supervisor', 'manager'].includes(req.body.role) ? req.body.role : null;
+  if (!role) return res.status(400).json({ error: 'Invalid role selected.' });
+
+  const factoryCode = String(req.body.factoryCode || '').trim();
+  const password = String(req.body.password || '');
+
+  if (!factoryCode) return res.status(400).json({ error: 'Factory Code is required.' });
+  const factory = await store.getFactory(factoryCode);
+  if (!factory) {
+    return res.status(403).json({ error: 'Unauthorized Factory Code. Not found in authorized factory registry.' });
+  }
+  if (password.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+
+  let employeeId = null;
+  let email = null;
+  let fullName = String(req.body.fullName || '').trim();
+  let sector = String(req.body.sector || '').trim() || null;
+  let skills = [];
+
+  if (role === 'worker') {
+    employeeId = String(req.body.employeeId || '').trim().toUpperCase();
+    if (!employeeId || employeeId.length < 2) {
+      return res.status(400).json({ error: 'Employee ID is required for worker registration.' });
+    }
+    fullName = fullName || `Worker ${employeeId}`;
+    const skillInput = String(req.body.skill || 'Fabricator').trim();
+    skills = [skillInput];
+    sector = sector || 'Sector A — Fabrication';
+  } else if (role === 'manager') {
+    email = String(req.body.email || '').trim().toLowerCase();
+    const managerCode = String(req.body.managerCode || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Valid manager email address is required.' });
+    }
+    if (!/^\d{8}$/.test(managerCode) || managerCode !== MANAGER_AUTH_CODE) {
+      return res.status(403).json({ error: 'Invalid 8-digit Manager Authorization Code.' });
+    }
+    fullName = fullName || email.split('@')[0];
+  } else if (role === 'supervisor') {
+    employeeId = String(req.body.employeeId || '').trim().toUpperCase() || null;
+    email = String(req.body.email || '').trim().toLowerCase() || null;
+    if (!employeeId && !email) {
+      return res.status(400).json({ error: 'Supervisor ID or Email is required.' });
+    }
+    if (!sector) sector = 'Sector A — Fabrication';
+    fullName = fullName || employeeId || email.split('@')[0];
+  }
+
+  try {
+    const user = await store.createUser({
+      role,
+      factoryCode,
+      employeeId,
+      email,
+      fullName,
+      sector,
+      skills,
+      shift: String(req.body.shift || 'Day'),
+      password,
+    });
+    const token = await store.createSession(user.id);
+    setSessionCookie(res, token);
+    await store.appendAuditLog({
+      factoryCode,
+      actorId: user.id,
+      actorRole: user.role,
+      actorLabel: user.employee_id || user.email,
+      eventType: 'USER_SIGNUP',
+      details: { role: user.role, factoryCode },
+    });
+    return res.status(201).json({ user: sanitizeUser(user) });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'An account with this Employee ID or Email already exists.' });
+    }
+    console.error('Signup error:', err);
+    return res.status(500).json({ error: 'Unable to create account.' });
+  }
+});
+
+app.post('/api/auth/signin', async (req, res) => {
+  const role = ['worker', 'supervisor', 'manager'].includes(req.body.role) ? req.body.role : 'worker';
+  const password = String(req.body.password || '');
+  const factoryCode = String(req.body.factoryCode || '').trim();
+  const identifier = role === 'worker' ? req.body.employeeId : req.body.email || req.body.identifier;
+
+  if (!identifier || !password) {
+    return res.status(400).json({
+      error: role === 'worker' ? 'Employee ID and Password are required.' : 'Credentials and Password are required.',
+    });
+  }
+  if (role !== 'worker' && !factoryCode) {
+    return res.status(400).json({ error: 'Factory Code is required.' });
+  }
+
+  const user = await store.findUserByLogin({ role, identifier, factoryCode });
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    return res.status(401).json({ error: 'Invalid credentials or factory authorization.' });
+  }
+
+  const token = await store.createSession(user.id);
+  setSessionCookie(res, token);
+  await store.appendAuditLog({
+    factoryCode: user.factory_code,
+    actorId: user.id,
+    actorRole: user.role,
+    actorLabel: user.employee_id || user.email,
+    eventType: 'USER_SIGNIN',
+    details: { role: user.role },
+  });
+  return res.json({ user: sanitizeUser(user) });
+});
+
+app.get('/api/auth/me', async (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[SESSION_COOKIE];
+  if (!token) return res.json({ authenticated: false, user: null });
+  const user = await store.getUserBySession(token);
+  if (!user) {
+    clearSessionCookie(res);
+    return res.json({ authenticated: false, user: null });
+  }
+  return res.json({ authenticated: true, user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/signout', async (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies[SESSION_COOKIE]) {
+    await store.deleteSession(cookies[SESSION_COOKIE]);
+  }
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+// =========================================================================
+// UNIFIED OPERATIONAL STATE (Role & Factory Isolated)
+// =========================================================================
+app.get('/api/state', requireAuth, async (req, res) => {
+  const factoryCode = req.user.factory_code;
+  const state = await store.getFactoryState(factoryCode);
+
+  // Automatically check if any Manager SLA response timers expired -> AI takes autonomous action
+  const autoDecisions = await checkExpiredIncidentSlas(state);
+  if (autoDecisions.length > 0) {
+    await store.saveFactoryState(factoryCode, state);
+    for (const dec of autoDecisions) {
+      await store.appendAuditLog({
+        factoryCode,
+        actorRole: 'ai-coordinator',
+        actorLabel: dec.aiNote.provider,
+        eventType: 'AI_AUTONOMOUS_DECISION',
+        details: { decisionId: dec.decisionId, incidentId: dec.incidentId, backupMachine: dec.backupMachineId },
+      });
+    }
+  }
+
+  const evaluation = evaluateRisks({
+    records: state.records,
+    machines: state.machines,
+    orders: state.orders,
+    customers: state.customers,
+    workers: state.workers,
+    thresholds: state.thresholds,
+    referenceTimeIso: state.referenceTimeIso,
+    scenarioTag: state.activeScenario,
+  });
+
+  // Worker RBAC view: hides factory-wide financial analytics & management reports
+  if (req.user.role === 'worker') {
+    const empId = req.user.employee_id;
+    const workerProfile =
+      (state.workers || []).find((w) => w.employeeId.toLowerCase() === String(empId || '').toLowerCase()) || {
+        employeeId: empId,
+        fullName: req.user.full_name,
+        skill: (req.user.skills && req.user.skills[0]) || 'Fabricator',
+        qualification: 'Certified Operator',
+        sector: req.user.sector || 'Sector A — Fabrication',
+        site: 'Site A',
+        shift: req.user.shift || 'Day',
+        availability: 'Available',
+        attendance: 'Present',
+        assignedMachineId: 'M-201',
+        assignedTaskId: null,
+      };
+
+    const assignedMachine = (state.machines || []).find((m) => m.id === workerProfile.assignedMachineId) || null;
+    const workerNotifications = (state.notifications || []).filter(
+      (n) =>
+        n.factoryCode === factoryCode &&
+        ((n.targetEmployeeIds && n.targetEmployeeIds.includes(workerProfile.employeeId)) ||
+          (n.broadcastSkill && n.broadcastSkill === workerProfile.skill))
+    );
+
+    const assignedActions = (state.actions || []).filter(
+      (a) =>
+        a.owner === workerProfile.employeeId ||
+        a.owner === workerProfile.fullName ||
+        a.actionId === workerProfile.assignedTaskId
+    );
+
+    return res.json({
+      user: sanitizeUser(req.user),
+      storage: store.getStatus(),
+      factory: { factoryCode: state.factoryCode, factoryName: state.factoryName, location: state.location },
+      workerView: {
+        profile: workerProfile,
+        assignedMachine,
+        activeShift: state.activeShift || 'Day',
+        nextMachineNumber: Math.max(20, ...(state.machines || []).map((m, idx) => Number(m.machineNumber || idx + 1))) + 1,
+        machines: (state.machines || []).map((m, idx) => ({
+          machineNumber: m.machineNumber || idx + 1,
+          id: m.id,
+          name: m.name,
+          sector: m.sector,
+          operationalStatus: m.operationalStatus,
+          workloadUnits: m.workloadUnits,
+          capacityUnits: m.capacityUnits,
+          assignedMembers: m.assignedMembers,
+        })),
+        reportedIncidents: (state.machineIncidents || []).filter(
+          (inc) => inc.reportedBy === workerProfile.employeeId || inc.machineId === workerProfile.assignedMachineId
+        ),
+        technicianQueries: state.technicianQueries || [],
+        schedule: [
+          { day: 'Today', shift: workerProfile.shift, hours: workerProfile.shift === 'Day' ? '06:00 – 14:00' : '14:00 – 22:00', site: workerProfile.site, sector: workerProfile.sector, machineId: workerProfile.assignedMachineId || 'Unassigned' },
+          { day: 'Tomorrow', shift: workerProfile.shift, hours: workerProfile.shift === 'Day' ? '06:00 – 14:00' : '14:00 – 22:00', site: workerProfile.site, sector: workerProfile.sector, machineId: workerProfile.assignedMachineId || 'Unassigned' },
+        ],
+        assignedTasks: assignedActions,
+        notifications: workerNotifications,
+        activeRequests: (state.workforceRequests || []).filter((wr) =>
+          wr.eligibleEmployeeIds.includes(workerProfile.employeeId)
+        ),
+      },
+    });
+  }
+
+  // Supervisor isolation: restrict operational orders/issues to assigned sector if assigned
+  const isSupervisor = req.user.role === 'supervisor';
+  const assignedSector = isSupervisor ? req.user.sector : null;
+  const sectors = computeSectorSummary(state, evaluation).filter((s) => !assignedSector || s.name === assignedSector);
+
+  const activeShift = state.activeShift || 'Day';
+  const allWorkers = state.workers || [];
+  const workerMap = new Map(allWorkers.map((w) => [w.employeeId, w]));
+  const workersAvailableCount = allWorkers.filter((w) => w.availability !== 'Unavailable').length;
+  const workersWorkingCount = allWorkers.filter(
+    (w) => w.shift === activeShift && w.attendance === 'Present' && (w.assignedMachineId || w.assignedTaskId || w.availability === 'Assigned')
+  ).length;
+  const offShiftExtraCount = allWorkers.filter((w) => w.shift !== activeShift && w.availability !== 'Unavailable').length;
+  const machineWorkerMap = [...(state.machines || [])]
+    .map((m, idx) => ({
+      machineNumber: m.machineNumber || idx + 1,
+      id: m.id,
+      name: m.name,
+      sector: m.sector,
+      operationalStatus: m.operationalStatus,
+      assignedWorkerCount: (m.assignedMembers || []).length,
+      assignedMembers: m.assignedMembers || [],
+      assignedMemberNames: (m.assignedMembers || []).map((id) => workerMap.get(id)?.fullName || id),
+      workloadUnits: m.workloadUnits,
+      capacityUnits: m.capacityUnits,
+      assignedOrderId: m.assignedOrderId,
+    }))
+    .sort((a, b) => a.machineNumber - b.machineNumber);
+
+  return res.json({
+    user: sanitizeUser(req.user),
+    storage: store.getStatus(),
+    factory: {
+      factoryCode: state.factoryCode,
+      factoryName: state.factoryName,
+      location: state.location,
+    },
+    activeShift,
+    activeScenario: state.activeScenario,
+    referenceTimeIso: state.referenceTimeIso,
+    thresholds: state.thresholds,
+    uploadedDatasetMeta: state.uploadedDatasetMeta,
+    sectors,
+    machines: state.machines,
+    records: state.records,
+    evaluation,
+    workers: state.workers,
+    workforceOverview: {
+      activeShift,
+      totalWorkers: allWorkers.length,
+      workersAvailableCount,
+      workersWorkingCount,
+      offShiftExtraCount,
+      machineWorkerMap,
+    },
+    tataLiveDemand: state.tataLiveDemand || null,
+    technicianQueries: state.technicianQueries || [],
+    latestPredictionReport: state.latestPredictionReport || null,
+    machineIncidents: state.machineIncidents || [],
+    managerNotifications: state.managerNotifications || [],
+    liveDemand: state.liveDemand || [],
+    workforceRequests: state.workforceRequests,
+    notifications: state.notifications,
+    sectorIssues: (state.sectorIssues || []).filter((i) => !assignedSector || i.sector === assignedSector),
+    actions: state.actions,
+    escalations: state.escalations,
+    businessImpact: computeBusinessImpact(state, evaluation),
+    auditLogs: await store.getAuditLogs(factoryCode, 25),
+  });
+});
+
+// =========================================================================
+// CSV UPLOAD, VALIDATION, PREVIEW, TEMPLATE & EXPORT
+// =========================================================================
+app.get('/api/csv/template', requireAuth, (_req, res) => {
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="factoryguard_template.csv"');
+  res.send(CSV_TEMPLATE);
+});
+
+app.get('/api/csv/export', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const csv = serializeValidatedCsv(state.records);
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="factoryguard_validated_dataset.csv"');
+  res.send(csv);
+});
+
+app.post('/api/csv/preview', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const known = new Set((state.machines || []).map((m) => m.id));
+  const parsed = parseCsvDataset(req.body.csvText, {
+    knownMachines: known,
+    referenceTimeMs: Date.parse(state.referenceTimeIso || '2026-12-15T12:00:00+05:30'),
+  });
+  res.json(parsed);
+});
+
+app.post('/api/csv/load-edge-sample', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const samplePath = path.join(__dirname, 'data', 'factoryguard_edge_cases.csv');
+  const csvText = fs.readFileSync(samplePath, 'utf8');
+  const state = await store.getFactoryState(req.user.factory_code);
+  const known = new Set((state.machines || []).map((m) => m.id));
+  const parsed = parseCsvDataset(csvText, { knownMachines: known });
+  res.json({ ...parsed, csvText });
+});
+
+app.post('/api/csv/commit', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const known = new Set((state.machines || []).map((m) => m.id));
+  const parsed = parseCsvDataset(req.body.csvText, { knownMachines: known });
+  if (!parsed.valid) {
+    return res.status(400).json({ error: parsed.fatalError || 'CSV validation failed.', parsed });
+  }
+  state.records = parsed.accepted;
+  state.activeScenario = null;
+  state.referenceTimeIso = '2026-12-15T12:00:00+05:30';
+  state.uploadedDatasetMeta = {
+    filename: String(req.body.filename || 'uploaded_dataset.csv'),
+    uploadedAt: new Date().toISOString(),
+    uploadedBy: req.user.employee_id || req.user.email,
+    summary: parsed.summary,
+  };
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.employee_id || req.user.email,
+    eventType: 'CSV_DATASET_COMMIT',
+    details: state.uploadedDatasetMeta.summary,
+  });
+  res.json({ ok: true, summary: parsed.summary });
+});
+
+// =========================================================================
+// DEMONSTRATION SCENARIOS (A, B, C & SAFE RESET)
+// =========================================================================
+app.post('/api/scenarios/:id', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const id = String(req.params.id || '').toUpperCase();
+  const state = await store.getFactoryState(req.user.factory_code);
+
+  if (id === 'RESET') {
+    const baseline = require('./src/store').createInitialFactoryState(req.user.factory_code);
+    // Preserve persistent operational actions, escalations, thresholds, and workers
+    state.records = baseline.records;
+    state.activeScenario = null;
+    state.referenceTimeIso = baseline.referenceTimeIso;
+    await store.saveFactoryState(req.user.factory_code, state);
+    return res.json({ ok: true, activeScenario: null });
+  }
+
+  const sc = SCENARIOS[id];
+  if (!sc) return res.status(404).json({ error: 'Unknown scenario ID.' });
+
+  state.records = JSON.parse(JSON.stringify(sc.records));
+  state.activeScenario = sc.name;
+  state.referenceTimeIso = sc.referenceTimeIso;
+
+  // For Scenario C, ensure ORD-4082 & M-201 are cleanly linked
+  if (id === 'C') {
+    const hasAction = state.actions.some((a) => a.orderId === 'ORD-4082' && a.status !== 'Completed');
+    if (!hasAction) {
+      state.actions.unshift({
+        actionId: `ACT-${Date.now().toString().slice(-4)}`,
+        riskId: 'RSK-MCH-M-201',
+        orderId: 'ORD-4082',
+        description: '[SIMULATED] Inspect M-201 thermal/vibration breach & check spare bearings',
+        priority: 'Critical',
+        owner: 'Maintenance Team',
+        createdAt: sc.referenceTimeIso,
+        dueAt: '2026-12-15T12:00:00+05:30',
+        status: 'Pending',
+        notes: [],
+        history: [{ status: 'Pending', actor: 'Scenario C Engine', at: sc.referenceTimeIso, note: 'Simulated M-201 + ORD-4082 combined disruption initialized' }],
+      });
+    }
+  }
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.employee_id || req.user.email,
+    eventType: 'SCENARIO_ACTIVATED',
+    details: { scenario: sc.name },
+  });
+  res.json({ ok: true, scenario: sc });
+});
+
+// =========================================================================
+// THRESHOLD CONFIGURATION (Manager only)
+// =========================================================================
+app.put('/api/thresholds', requireAuth, requireRole('manager'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const prevEval = evaluateRisks({
+    records: state.records,
+    machines: state.machines,
+    orders: state.orders,
+    customers: state.customers,
+    workers: state.workers,
+    thresholds: state.thresholds,
+    referenceTimeIso: state.referenceTimeIso,
+    scenarioTag: state.activeScenario,
+  });
+
+  const next = { ...state.thresholds };
+  const numericFields = ['tempWarningC', 'tempCriticalC', 'vibWarningMmS', 'vibCriticalMmS', 'defectWarnPct', 'defectCriticalPct', 'deliveryTightHours', 'criticalCutoff', 'highCutoff', 'mediumCutoff', 'lowCutoff'];
+  for (const field of numericFields) {
+    if (req.body[field] !== undefined) {
+      const val = Number(req.body[field]);
+      if (!Number.isFinite(val) || val < 0) {
+        return res.status(400).json({ error: `Invalid threshold value for ${field}` });
+      }
+      next[field] = val;
+    }
+  }
+  if (next.tempWarningC >= next.tempCriticalC) {
+    return res.status(400).json({ error: 'Temp Warning must be strictly lower than Temp Critical.' });
+  }
+  if (next.vibWarningMmS >= next.vibCriticalMmS) {
+    return res.status(400).json({ error: 'Vibration Warning must be strictly lower than Vibration Critical.' });
+  }
+
+  state.thresholds = next;
+  await store.saveFactoryState(req.user.factory_code, state);
+
+  const nextEval = evaluateRisks({
+    records: state.records,
+    machines: state.machines,
+    orders: state.orders,
+    customers: state.customers,
+    workers: state.workers,
+    thresholds: next,
+    referenceTimeIso: state.referenceTimeIso,
+    scenarioTag: state.activeScenario,
+  });
+
+  const prevIds = new Set(prevEval.risks.map((r) => `${r.riskId}:${r.status}`));
+  const nextIds = new Set(nextEval.risks.map((r) => `${r.riskId}:${r.status}`));
+  const changes = [
+    ...nextEval.risks.filter((r) => !prevIds.has(`${r.riskId}:${r.status}`)).map((r) => `Added/Updated: ${r.riskId} is now ${r.status} (${r.score ?? 'Unavailable'})`),
+    ...prevEval.risks.filter((r) => !nextIds.has(`${r.riskId}:${r.status}`)).map((r) => `Cleared/Changed: ${r.riskId} (was ${r.status})`),
+  ];
+
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email,
+    eventType: 'THRESHOLDS_UPDATED',
+    details: { changes },
+  });
+
+  res.json({ ok: true, thresholds: next, changes });
+});
+
+app.post('/api/thresholds/reset', requireAuth, requireRole('manager'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  state.thresholds = { ...DEFAULT_THRESHOLDS };
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.json({ ok: true, thresholds: state.thresholds });
+});
+
+// =========================================================================
+// INTELLIGENT WORKFORCE COORDINATION & NOTIFICATIONS
+// =========================================================================
+app.post('/api/workforce/requests', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const sector = String(req.body.sector || 'Sector A — Fabrication');
+  const site = String(req.body.site || 'Site A');
+  const skill = String(req.body.skill || 'Fabricator');
+  const count = Math.max(1, Number(req.body.count || 1));
+  const shift = String(req.body.shift || 'Day');
+  const urgency = String(req.body.urgency || 'Urgent');
+  const reason = String(req.body.reason || 'Production staffing shortfall');
+  const mode = req.body.mode === 'targeted' ? 'targeted' : 'broadcast';
+  const selectedIds = Array.isArray(req.body.targetEmployeeIds) ? req.body.targetEmployeeIds : [];
+
+  // Identify eligible qualified workers (matching skill, shift, available, not already assigned)
+  const eligible = (state.workers || []).filter((w) => {
+    const matchesSkill = w.skill === skill;
+    const matchesShift = w.shift === shift;
+    const isFree = w.availability === 'Available' && !w.assignedTaskId && w.attendance === 'Present';
+    const matchesTarget = mode === 'broadcast' || selectedIds.includes(w.employeeId);
+    return matchesSkill && matchesShift && isFree && matchesTarget;
+  });
+
+  const requestId = `WREQ-${Date.now().toString().slice(-5)}`;
+  const reqObj = {
+    requestId,
+    factoryCode: req.user.factory_code,
+    sector,
+    site,
+    skill,
+    count,
+    shift,
+    urgency,
+    durationHours: Number(req.body.durationHours || 4),
+    reason,
+    mode,
+    requestedBy: req.user.employee_id || req.user.email,
+    createdAt: new Date().toISOString(),
+    eligibleEmployeeIds: eligible.map((w) => w.employeeId),
+    responses: {},
+    status: eligible.length === 0 ? 'No Eligible Workers Found' : 'Open',
+  };
+
+  state.workforceRequests.unshift(reqObj);
+  if (eligible.length > 0) {
+    state.notifications.unshift({
+      notificationId: `NTF-${Date.now().toString().slice(-5)}`,
+      factoryCode: req.user.factory_code,
+      requestId,
+      targetEmployeeIds: eligible.map((w) => w.employeeId),
+      broadcastSkill: mode === 'broadcast' ? skill : null,
+      title: `${urgency} workforce requirement: ${site} (${sector}) needs ${count} ${skill}(s)`,
+      message: `${urgency}: ${site} needs ${count} ${skill}(s) for ${shift} shift. Reason: ${reason}. Please acknowledge availability.`,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.employee_id || req.user.email,
+    eventType: 'WORKFORCE_REQUEST_CREATED',
+    details: { requestId, skill, count, eligibleCount: eligible.length },
+  });
+
+  res.status(201).json({ request: reqObj, eligibleWorkers: eligible });
+});
+
+app.post('/api/workforce/respond', requireAuth, async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const requestId = String(req.body.requestId || '');
+  const decision = String(req.body.decision || ''); // Accept | Reject | Unavailable
+  const employeeId = req.user.role === 'worker' ? req.user.employee_id : String(req.body.employeeId || '');
+
+  if (!['Accept', 'Reject', 'Unavailable'].includes(decision)) {
+    return res.status(400).json({ error: 'Decision must be Accept, Reject, or Unavailable.' });
+  }
+
+  const wr = (state.workforceRequests || []).find((r) => r.requestId === requestId);
+  if (!wr) return res.status(404).json({ error: 'Workforce request not found.' });
+  if (!wr.eligibleEmployeeIds.includes(employeeId)) {
+    return res.status(403).json({ error: 'Worker is not in the eligible recipient list for this request.' });
+  }
+
+  const worker = (state.workers || []).find((w) => w.employeeId === employeeId);
+  if (!worker) return res.status(404).json({ error: 'Worker profile not found.' });
+
+  if (decision === 'Accept') {
+    // Prevent double allocation!
+    if (worker.assignedTaskId && worker.assignedTaskId !== requestId) {
+      return res.status(409).json({
+        error: `Double-allocation prevented: ${employeeId} is already allocated to ${worker.assignedTaskId}.`,
+      });
+    }
+    const acceptedCount = Object.values(wr.responses).filter((r) => r === 'Accept').length;
+    if (acceptedCount >= wr.count && wr.responses[employeeId] !== 'Accept') {
+      return res.status(409).json({ error: 'Workforce request staffing count is already filled.' });
+    }
+    worker.assignedTaskId = requestId;
+    worker.availability = 'Assigned';
+    worker.sector = wr.sector;
+    worker.site = wr.site;
+  } else if (decision === 'Unavailable') {
+    worker.availability = 'Unavailable';
+  }
+
+  wr.responses[employeeId] = decision;
+  const totalAccepted = Object.values(wr.responses).filter((r) => r === 'Accept').length;
+  wr.status = totalAccepted >= wr.count ? 'Fulfilled' : 'Open';
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: employeeId,
+    eventType: 'WORKFORCE_RESPONSE',
+    details: { requestId, employeeId, decision },
+  });
+  res.json({ ok: true, request: wr, worker });
+});
+
+app.post('/api/workforce/attendance', requireAuth, async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const employeeId = req.user.role === 'worker' ? req.user.employee_id : String(req.body.employeeId || '');
+  const worker = (state.workers || []).find((w) => w.employeeId === employeeId);
+  if (!worker) return res.status(404).json({ error: 'Worker not found.' });
+  if (req.body.attendance) worker.attendance = String(req.body.attendance);
+  if (req.body.availability) {
+    if (req.body.availability === 'Available') worker.assignedTaskId = null;
+    worker.availability = String(req.body.availability);
+  }
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.json({ ok: true, worker });
+});
+
+// =========================================================================
+// SECTOR ISSUES, RECOVERY PLANS, ACTION CENTER & ESCALATIONS
+// =========================================================================
+app.post('/api/sector-issues', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const issue = {
+    issueId: `ISS-${Date.now().toString().slice(-5)}`,
+    site: String(req.body.site || 'Site A'),
+    sector: String(req.body.sector || req.user.sector || 'Sector A — Fabrication'),
+    reporter: req.user.employee_id || req.user.email,
+    timestamp: new Date().toISOString(),
+    category: String(req.body.category || 'Machine'),
+    description: String(req.body.description || '').trim(),
+    severity: String(req.body.severity || 'High'),
+    evidence: String(req.body.evidence || 'Supervisor floor inspection'),
+    owner: String(req.body.owner || 'Maintenance Team'),
+    status: 'Open',
+  };
+  if (!issue.description) return res.status(400).json({ error: 'Issue description is required.' });
+  state.sectorIssues.unshift(issue);
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.status(201).json({ issue });
+});
+
+app.get('/api/recovery/:orderId', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const evaluation = evaluateRisks({
+    records: state.records,
+    machines: state.machines,
+    orders: state.orders,
+    customers: state.customers,
+    workers: state.workers,
+    thresholds: state.thresholds,
+    referenceTimeIso: state.referenceTimeIso,
+    scenarioTag: state.activeScenario,
+  });
+  const plan = buildRecoveryPlan({
+    orderId: req.params.orderId,
+    evaluation,
+    machines: state.machines,
+    workers: state.workers,
+  });
+  if (!plan) return res.status(404).json({ error: 'Order not found for recovery plan.' });
+  res.json(plan);
+});
+
+app.post('/api/recovery/approve', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const orderId = String(req.body.orderId || '');
+  const actionTitle = String(req.body.title || '').trim();
+  const ownerRole = String(req.body.ownerRole || 'Maintenance Team');
+  if (!orderId || !actionTitle) return res.status(400).json({ error: 'orderId and action title are required.' });
+
+  const action = {
+    actionId: `ACT-${Date.now().toString().slice(-5)}`,
+    riskId: `RSK-REC-${orderId}`,
+    orderId,
+    description: actionTitle,
+    priority: 'High',
+    owner: ownerRole,
+    createdAt: new Date().toISOString(),
+    dueAt: new Date(Date.now() + 2 * 3600000).toISOString(),
+    status: 'Acknowledged',
+    notes: [`Approved via Production Recovery Plan by ${req.user.employee_id || req.user.email}`],
+    history: [
+      { status: 'Acknowledged', actor: `${req.user.full_name} (${req.user.role})`, at: new Date().toISOString(), note: 'Recovery plan approved' },
+    ],
+  };
+  state.actions.unshift(action);
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.status(201).json({ action });
+});
+
+app.post('/api/actions', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const description = String(req.body.description || '').trim();
+  if (!description) return res.status(400).json({ error: 'Action description is required.' });
+  const now = new Date().toISOString();
+  const action = {
+    actionId: `ACT-${Date.now().toString().slice(-5)}`,
+    riskId: String(req.body.riskId || 'RSK-MANUAL'),
+    orderId: String(req.body.orderId || 'ORD-4082'),
+    description,
+    priority: String(req.body.priority || 'High'),
+    owner: String(req.body.owner || 'Maintenance Team'),
+    createdAt: now,
+    dueAt: new Date(Date.now() + 3 * 3600000).toISOString(),
+    status: 'Pending',
+    notes: [],
+    history: [{ status: 'Pending', actor: `${req.user.full_name} (${req.user.role})`, at: now, note: 'Action created' }],
+  };
+  state.actions.unshift(action);
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.status(201).json({ action });
+});
+
+app.patch('/api/actions/:id', requireAuth, async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const action = (state.actions || []).find((a) => a.actionId === req.params.id);
+  if (!action) return res.status(404).json({ error: 'Action not found.' });
+
+  const allowed = ['Pending', 'Acknowledged', 'In Progress', 'Blocked', 'Completed', 'Cancelled'];
+  const nextStatus = req.body.status ? String(req.body.status) : action.status;
+  if (!allowed.includes(nextStatus)) {
+    return res.status(400).json({ error: `Unsupported action status: ${nextStatus}` });
+  }
+
+  const actor = `${req.user.full_name} (${req.user.role})`;
+  const now = new Date().toISOString();
+  const note = String(req.body.note || '').trim();
+  if (req.body.owner && ['manager', 'supervisor'].includes(req.user.role)) {
+    action.owner = String(req.body.owner);
+  }
+  action.status = nextStatus;
+  if (note) action.notes.push(`${now} [${actor}]: ${note}`);
+  action.history.push({ status: nextStatus, actor, at: now, note: note || `Updated to ${nextStatus}` });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: actor,
+    eventType: 'ACTION_UPDATED',
+    details: { actionId: action.actionId, status: nextStatus },
+  });
+  res.json({ action });
+});
+
+app.post('/api/escalations', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const description = String(req.body.description || '').trim();
+  const reason = String(req.body.reason || '').trim();
+  if (!description || !reason) return res.status(400).json({ error: 'Description and escalation reason are required.' });
+
+  const now = new Date().toISOString();
+  const actor = `${req.user.full_name} (${req.user.role})`;
+  const esc = {
+    escalationId: `ESC-${Date.now().toString().slice(-5)}`,
+    riskId: String(req.body.riskId || 'RSK-MCH-M-201'),
+    orderId: String(req.body.orderId || 'ORD-4082'),
+    site: String(req.body.site || 'Site A'),
+    severity: String(req.body.severity || 'Critical'),
+    description,
+    reason,
+    assignedTo: String(req.body.assignedTo || 'Plant Manager'),
+    createdAt: now,
+    status: 'Open',
+    notes: [],
+    resolutionDetails: null,
+    history: [{ status: 'Open', actor, at: now, note: reason }],
+  };
+  state.escalations.unshift(esc);
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: actor,
+    eventType: 'ESCALATION_CREATED',
+    details: { escalationId: esc.escalationId, severity: esc.severity },
+  });
+  res.status(201).json({ escalation: esc });
+});
+
+app.patch('/api/escalations/:id', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const esc = (state.escalations || []).find((e) => e.escalationId === req.params.id);
+  if (!esc) return res.status(404).json({ error: 'Escalation not found.' });
+
+  const nextStatus = req.body.status ? String(req.body.status) : esc.status;
+  if (nextStatus === 'Resolved' && req.user.role !== 'manager' && !req.body.resolutionDetails) {
+    return res.status(400).json({ error: 'Resolution details are required to resolve an escalation.' });
+  }
+  if (nextStatus === 'Resolved' && esc.severity === 'Critical' && !String(req.body.resolutionDetails || '').trim()) {
+    return res.status(400).json({ error: 'Unresolved critical issues cannot be closed without documented resolution details.' });
+  }
+
+  const actor = `${req.user.full_name} (${req.user.role})`;
+  const now = new Date().toISOString();
+  if (req.body.assignedTo) esc.assignedTo = String(req.body.assignedTo);
+  if (req.body.severity) esc.severity = String(req.body.severity);
+  const note = String(req.body.note || '').trim();
+  if (note) esc.notes.push(`${now} [${actor}]: ${note}`);
+  if (req.body.resolutionDetails) esc.resolutionDetails = String(req.body.resolutionDetails).trim();
+  esc.status = nextStatus;
+  esc.history.push({ status: nextStatus, actor, at: now, note: note || esc.resolutionDetails || `Updated to ${nextStatus}` });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.json({ escalation: esc });
+});
+
+// =========================================================================
+// AI EXPLANATION ENGINE (Server-Side API Key + Deterministic Fallback)
+// =========================================================================
+app.post('/api/ai/explain', requireAuth, async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const evaluation = evaluateRisks({
+    records: state.records,
+    machines: state.machines,
+    orders: state.orders,
+    customers: state.customers,
+    workers: state.workers,
+    thresholds: state.thresholds,
+    referenceTimeIso: state.referenceTimeIso,
+    scenarioTag: state.activeScenario,
+  });
+
+  const focusOrderId = req.body.orderId || (evaluation.orderAssessments[0] && evaluation.orderAssessments[0].orderId);
+  const plan = focusOrderId
+    ? buildRecoveryPlan({ orderId: focusOrderId, evaluation, machines: state.machines, workers: state.workers })
+    : null;
+
+  const targetRole = req.user.role === 'worker' ? 'worker' : String(req.body.perspective || req.user.role);
+  const explanation = await generateExplanation({
+    role: targetRole,
+    forceRetry: Boolean(req.body.retry),
+    findings: {
+      risks: evaluation.risks.slice(0, 6),
+      focusOrder: plan ? plan.order : null,
+      recommendedActions: plan ? plan.recommendedActions : [],
+      missingSummary: evaluation.risks.filter((r) => r.status === 'Unavailable').map((r) => r.title),
+    },
+  });
+
+  res.json(explanation);
+});
+
+// =========================================================================
+// WORKER MACHINE PROBLEM REPORTING -> MANAGER SLA -> AI AUTO-DECISION
+// =========================================================================
+app.post('/api/incidents/report', requireAuth, async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const machineId = String(req.body.machineId || '').trim();
+  const problemType = String(req.body.problemType || 'Thermal / Vibration Anomaly').trim();
+  const severity = ['Critical', 'High', 'Medium'].includes(req.body.severity) ? req.body.severity : 'High';
+  const description = String(req.body.description || '').trim();
+  const slaSeconds = Math.max(5, Math.min(3600, Number(req.body.responseWindowSeconds || 45)));
+
+  const machine = (state.machines || []).find((m) => m.id === machineId);
+  if (!machine) return res.status(404).json({ error: `Machine "${machineId}" not found in 20-machine fleet.` });
+  if (!description) return res.status(400).json({ error: 'Problem description is required.' });
+
+  const nowMs = Date.now();
+  const reportedAt = new Date(nowMs).toISOString();
+  const slaDeadlineAt = new Date(nowMs + slaSeconds * 1000).toISOString();
+  const reporterId = req.user.employee_id || req.user.email || req.user.full_name;
+
+  machine.operationalStatus = severity === 'Critical' ? 'Warning' : 'Warning';
+
+  const incident = {
+    incidentId: `INC-${nowMs.toString().slice(-5)}`,
+    factoryCode: req.user.factory_code,
+    machineId: machine.id,
+    sector: machine.sector,
+    orderId: machine.assignedOrderId || null,
+    reportedBy: reporterId,
+    reporterName: req.user.full_name,
+    problemType,
+    severity,
+    description,
+    reportedAt,
+    slaDeadlineAt,
+    responseWindowSeconds: slaSeconds,
+    status: 'Awaiting Manager',
+    aiDecision: null,
+    managerResponse: null,
+  };
+
+  if (!Array.isArray(state.machineIncidents)) state.machineIncidents = [];
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+
+  state.machineIncidents.unshift(incident);
+  state.managerNotifications.unshift({
+    id: `MNF-${nowMs.toString().slice(-5)}`,
+    type: 'WORKER_MACHINE_REPORT',
+    severity,
+    incidentId: incident.incidentId,
+    machineId: machine.id,
+    title: `Technician Alert on ${machine.id}: ${problemType} (${severity})`,
+    message: `${req.user.full_name} (${reporterId}) reported: "${description}". Respond before SLA expires (${slaSeconds}s) or FactoryGuard AI will auto-manage workload & assignments.`,
+    verified: false,
+    createdAt: reportedAt,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: reporterId,
+    eventType: 'MACHINE_PROBLEM_REPORTED',
+    details: { incidentId: incident.incidentId, machineId: machine.id, severity, slaSeconds },
+  });
+
+  res.status(201).json({ incident });
+});
+
+app.post('/api/incidents/:id/evaluate-sla', requireAuth, async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const inc = (state.machineIncidents || []).find((i) => i.incidentId === req.params.id);
+  if (!inc) return res.status(404).json({ error: 'Incident not found.' });
+
+  if (req.body.forceTimeout && inc.status === 'Awaiting Manager') {
+    inc.slaDeadlineAt = new Date(Date.now() - 1000).toISOString();
+  }
+
+  let decision = inc.aiDecision;
+  if (inc.status === 'Awaiting Manager' && Date.parse(inc.slaDeadlineAt) <= Date.now()) {
+    decision = await executeAutonomousIncidentDecision(state, inc);
+    await store.saveFactoryState(req.user.factory_code, state);
+    await store.appendAuditLog({
+      factoryCode: req.user.factory_code,
+      actorRole: 'ai-coordinator',
+      actorLabel: decision.aiNote.provider,
+      eventType: 'AI_AUTONOMOUS_DECISION',
+      details: { incidentId: inc.incidentId, decisionId: decision.decisionId, backupMachine: decision.backupMachineId },
+    });
+  }
+  res.json({ incident: inc, decision });
+});
+
+app.post('/api/incidents/:id/manager-respond', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const inc = (state.machineIncidents || []).find((i) => i.incidentId === req.params.id);
+  if (!inc) return res.status(404).json({ error: 'Incident not found.' });
+
+  const backupMachineId = String(req.body.backupMachineId || '').trim();
+  const note = String(req.body.note || 'Manager responded directly to machine alert.').trim();
+  const faulted = (state.machines || []).find((m) => m.id === inc.machineId);
+  const backup = backupMachineId ? (state.machines || []).find((m) => m.id === backupMachineId) : null;
+
+  if (faulted && backup && backup.id !== faulted.id) {
+    const moveUnits = Math.min(faulted.workloadUnits || 0, backup.freeCapacityUnits || 0);
+    faulted.operationalStatus = 'Maintenance Hold';
+    faulted.workloadUnits -= moveUnits;
+    faulted.freeCapacityUnits += moveUnits;
+    backup.workloadUnits += moveUnits;
+    backup.freeCapacityUnits -= moveUnits;
+
+    (faulted.assignedMembers || []).forEach((empId) => {
+      const w = (state.workers || []).find((x) => x.employeeId === empId);
+      if (w) {
+        w.assignedMachineId = backup.id;
+        w.sector = backup.sector;
+        if (!backup.assignedMembers.includes(empId)) backup.assignedMembers.push(empId);
+      }
+      state.notifications.unshift({
+        notificationId: `NTF-${Date.now().toString().slice(-5)}-${empId}`,
+        factoryCode: req.user.factory_code,
+        targetEmployeeIds: [empId],
+        title: `Manager Reassigned You to ${backup.id}`,
+        message: `${req.user.full_name} moved ${moveUnits} workload units from ${faulted.id} to ${backup.id}. Note: ${note}`,
+        source: 'MANAGER_RESPONSE',
+        createdAt: new Date().toISOString(),
+      });
+    });
+  }
+
+  inc.status = 'Manager Responded';
+  inc.managerResponse = {
+    by: req.user.email || req.user.full_name,
+    backupMachineId: backup ? backup.id : null,
+    note,
+    respondedAt: new Date().toISOString(),
+  };
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.json({ incident: inc });
+});
+
+app.post('/api/incidents/:id/manager-verify', requireAuth, requireRole('manager'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const inc = (state.machineIncidents || []).find((i) => i.incidentId === req.params.id);
+  if (!inc || !inc.aiDecision) return res.status(404).json({ error: 'AI decision for this incident not found.' });
+
+  const action = req.body.action === 'override' ? 'override' : 'verify';
+  const now = new Date().toISOString();
+
+  if (action === 'override') {
+    const newMachineId = String(req.body.backupMachineId || '').trim();
+    const newWorkload = Number(req.body.workloadUnits);
+    const prevBackup = (state.machines || []).find((m) => m.id === inc.aiDecision.backupMachineId);
+    const nextBackup = (state.machines || []).find((m) => m.id === newMachineId);
+    if (!nextBackup) return res.status(404).json({ error: 'Selected override machine not found.' });
+
+    const units = Number.isFinite(newWorkload) && newWorkload > 0 ? newWorkload : inc.aiDecision.movedWorkloadUnits || 30;
+    if (prevBackup && prevBackup.id !== nextBackup.id) {
+      prevBackup.workloadUnits = Math.max(0, (prevBackup.workloadUnits || 0) - inc.aiDecision.movedWorkloadUnits);
+      prevBackup.freeCapacityUnits = Math.min(prevBackup.capacityUnits || 100, (prevBackup.freeCapacityUnits || 0) + inc.aiDecision.movedWorkloadUnits);
+    }
+    if (prevBackup?.id !== nextBackup.id) {
+      nextBackup.workloadUnits = (nextBackup.workloadUnits || 0) + units;
+      nextBackup.freeCapacityUnits = Math.max(0, (nextBackup.freeCapacityUnits || 0) - units);
+    }
+
+    (inc.aiDecision.reassignedWorkers || []).forEach((rw) => {
+      if (rw.role === 'Production Continuity') {
+        const w = (state.workers || []).find((x) => x.employeeId === rw.employeeId);
+        if (w) {
+          w.assignedMachineId = nextBackup.id;
+          w.sector = nextBackup.sector;
+        }
+        if (!nextBackup.assignedMembers.includes(rw.employeeId)) nextBackup.assignedMembers.push(rw.employeeId);
+        state.notifications.unshift({
+          notificationId: `NTF-${Date.now().toString().slice(-5)}-${rw.employeeId}`,
+          factoryCode: req.user.factory_code,
+          targetEmployeeIds: [rw.employeeId],
+          title: `Manager Override: Updated to ${nextBackup.id}`,
+          message: `Plant Manager ${req.user.full_name} adjusted AI decision: report to ${nextBackup.id} (${units} units).`,
+          source: 'MANAGER_OVERRIDE',
+          createdAt: now,
+        });
+      }
+    });
+
+    inc.aiDecision.managerOverride = {
+      by: req.user.email || req.user.full_name,
+      backupMachineId: nextBackup.id,
+      workloadUnits: units,
+      note: String(req.body.note || 'Manager override applied'),
+      at: now,
+    };
+    inc.status = 'Manager Overridden & Verified';
+  } else {
+    inc.status = 'Verified by Manager';
+  }
+
+  inc.aiDecision.managerVerified = true;
+  inc.aiDecision.verifiedAt = now;
+  (state.managerNotifications || []).forEach((n) => {
+    if (n.incidentId === inc.incidentId) n.verified = true;
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email,
+    eventType: action === 'override' ? 'AI_DECISION_OVERRIDDEN' : 'AI_DECISION_VERIFIED',
+    details: { incidentId: inc.incidentId, decisionId: inc.aiDecision.decisionId },
+  });
+
+  res.json({ incident: inc });
+});
+
+// =========================================================================
+// LIVE DEMAND TRACKING & AUTO WORKLOAD / SUPPLY ADJUSTMENT
+// =========================================================================
+app.post('/api/demand/update', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const orderId = String(req.body.orderId || '').trim();
+  const newDemandUnits = Number(req.body.newDemandUnits);
+  if (!orderId || !Number.isFinite(newDemandUnits) || newDemandUnits <= 0) {
+    return res.status(400).json({ error: 'Valid orderId and positive newDemandUnits are required.' });
+  }
+
+  const result = await rebalanceLiveDemand(state, {
+    orderId,
+    newDemandUnits,
+    reason: String(req.body.reason || 'Live customer demand update'),
+  });
+  if (!result) return res.status(404).json({ error: `Order "${orderId}" not found in live demand tracker.` });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'LIVE_DEMAND_REBALANCED',
+    details: { orderId, newDemandUnits, adjustedMachines: result.adjustedMachines },
+  });
+
+  res.json(result);
+});
+
+// =========================================================================
+// LIVE TATA DEMAND API FEED (.ENV AI KEY + TELEMETRY)
+// =========================================================================
+app.get('/api/demand/tata-live', requireAuth, async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const refreshed = await fetchTataLiveDemandRate(state);
+  state.tataLiveDemand = refreshed;
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.json(refreshed);
+});
+
+app.post('/api/demand/tata-live/refresh', requireAuth, async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const refreshed = await fetchTataLiveDemandRate(state);
+  state.tataLiveDemand = refreshed;
+  await store.saveFactoryState(req.user.factory_code, state);
+  res.json(refreshed);
+});
+
+// =========================================================================
+// TECHNICIAN AI QUERY ENGINE (NEW MACHINES #21+, DEMAND SURGE, OFF-SHIFT CALLOUT)
+// =========================================================================
+app.post('/api/technician/query', requireAuth, async (req, res) => {
+  const query = String(req.body.query || '').trim();
+  if (!query) {
+    return res.status(400).json({ error: 'Technician query text is required.' });
+  }
+  const state = await store.getFactoryState(req.user.factory_code);
+  const submittedBy = req.user.full_name || req.user.employee_id || req.user.email || 'Technician';
+  const employeeId = req.user.employee_id || null;
+
+  const queryRecord = await processTechnicianQueryUpdate(state, { query, submittedBy, employeeId });
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: employeeId || req.user.email || submittedBy,
+    eventType: 'TECHNICIAN_AI_QUERY',
+    details: {
+      queryId: queryRecord.queryId,
+      addedMachines: queryRecord.addedMachines.map((m) => `${m.machineNumber}:${m.id}`),
+      demandDeltaUnits: queryRecord.demandDeltaUnits,
+      offShiftNotifiedCount: queryRecord.offShiftWorkersNotified.length,
+      provider: queryRecord.analysis.provider,
+    },
+  });
+
+  res.status(201).json({
+    ok: true,
+    queryRecord,
+    totalMachines: state.machines.length,
+    tataLiveDemand: state.tataLiveDemand,
+  });
+});
+
+// =========================================================================
+// SUPERVISOR CHATBOT PANEL (AI AUTO-UPDATES MACHINES, DEMAND & WORK ASSIGNMENTS IN MANAGER DASHBOARD)
+// =========================================================================
+app.post('/api/supervisor/chat', requireAuth, requireRole('supervisor', 'manager'), async (req, res) => {
+  const message = String(req.body.message || req.body.query || '').trim();
+  if (!message) {
+    return res.status(400).json({ error: 'Chat message is required.' });
+  }
+  const state = await store.getFactoryState(req.user.factory_code);
+  const submittedBy = req.user.full_name || req.user.email || req.user.employee_id || 'Supervisor';
+  const employeeId = req.user.employee_id || null;
+
+  const queryRecord = await processTechnicianQueryUpdate(state, {
+    query: message,
+    submittedBy,
+    employeeId,
+    senderRole: 'supervisor',
+    senderSector: req.user.sector || 'Sector A — Fabrication',
+  });
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || employeeId || submittedBy,
+    eventType: 'SUPERVISOR_CHATBOT_UPDATE',
+    details: {
+      queryId: queryRecord.queryId,
+      addedMachines: queryRecord.addedMachines.map((m) => `${m.machineNumber}:${m.id}`),
+      demandDeltaUnits: queryRecord.demandDeltaUnits,
+      demandDeltaPct: queryRecord.demandDeltaPct,
+      updatedAssignments: queryRecord.updatedAssignments,
+      offShiftNotifiedCount: queryRecord.offShiftWorkersNotified.length,
+      provider: queryRecord.analysis.provider,
+    },
+  });
+
+  res.status(201).json({
+    ok: true,
+    queryRecord,
+    totalMachines: state.machines.length,
+    tataLiveDemand: state.tataLiveDemand,
+  });
+});
+
+// =========================================================================
+// MANAGER CSV FUTURE PREDICTION DASHBOARD (.ENV AI KEY + DETERMINISTIC FORECAST)
+// =========================================================================
+app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const csvText = typeof req.body.csvText === 'string' && req.body.csvText.trim() ? req.body.csvText : null;
+  const filename = String(req.body.filename || state.uploadedDatasetMeta?.filename || 'current_factory_data.csv');
+  const commitDataset = Boolean(req.body.commitDataset);
+
+  let parsed = null;
+  let recordsToAnalyze = state.records;
+
+  if (csvText) {
+    const known = new Set((state.machines || []).map((m) => m.id));
+    parsed = parseCsvDataset(csvText, {
+      knownMachines: known,
+      referenceTimeMs: Date.parse(state.referenceTimeIso || '2026-12-15T12:00:00+05:30'),
+    });
+    if (!parsed.valid || parsed.accepted.length === 0) {
+      return res.status(400).json({ error: parsed.fatalError || 'No valid CSV rows to predict from.', parsed });
+    }
+    recordsToAnalyze = parsed.accepted;
+    if (commitDataset) {
+      state.records = parsed.accepted;
+      state.activeScenario = null;
+      state.uploadedDatasetMeta = {
+        filename,
+        uploadedAt: new Date().toISOString(),
+        uploadedBy: req.user.employee_id || req.user.email,
+        summary: parsed.summary,
+      };
+    }
+  }
+
+  const evaluation = evaluateRisks({
+    records: recordsToAnalyze,
+    machines: state.machines,
+    orders: state.orders,
+    customers: state.customers,
+    workers: state.workers,
+    thresholds: state.thresholds,
+    referenceTimeIso: state.referenceTimeIso,
+    scenarioTag: state.activeScenario,
+  });
+
+  const report = await computeCsvFuturePredictions(state, {
+    records: recordsToAnalyze,
+    evaluation,
+    csvFilename: filename,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'CSV_FUTURE_PREDICTION_RUN',
+    details: {
+      filename,
+      futureDemandUnits: report.futureDemandUnits,
+      totalSupplyIncreaseNeeded: report.totalSupplyIncreaseNeeded,
+      totalExtraWorkersNeeded: report.totalExtraWorkersNeeded,
+      atRiskMachinesCount: report.atRiskMachines.length,
+    },
+  });
+
+  res.json({ ok: true, parsed, report });
+});
+
+app.use(express.static(__dirname));
+
+async function startServer() {
+  await store.init();
+  const primaryFactory = process.env.FACTORY_CODE || '988573';
+  const timer = setInterval(async () => {
+    try {
+      const s = await store.getFactoryState(primaryFactory);
+      const decs = await checkExpiredIncidentSlas(s);
+      if (decs.length > 0) await store.saveFactoryState(primaryFactory, s);
+    } catch (_) {}
+  }, 4000);
+  timer.unref();
+
+  return app.listen(PORT, () => {
+    console.log(`FactoryGuard AI (TCS Inventory) running at http://localhost:${PORT}`);
+  });
+}
+
+if (require.main === module) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { app, store, startServer };

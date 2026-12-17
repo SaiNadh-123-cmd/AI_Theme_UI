@@ -1,0 +1,417 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const { parseCsvDataset } = require('../src/engines/csvParser');
+const { DEFAULT_THRESHOLDS, computePriorityScore, evaluateRisks, buildRecoveryPlan } = require('../src/engines/riskEngine');
+const { generateExplanation } = require('../src/engines/aiEngine');
+const { SCENARIOS } = require('../src/engines/scenarios');
+const { app, store } = require('../server');
+
+let baseUrl = '';
+let serverHandle = null;
+
+test.before(async () => {
+  const dataFile = path.join(__dirname, '..', 'data', 'factoryguard_db.json');
+  if (fs.existsSync(dataFile)) fs.unlinkSync(dataFile);
+  await store.init();
+  await new Promise((resolve) => {
+    serverHandle = app.listen(0, '127.0.0.1', () => {
+      const addr = serverHandle.address();
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+});
+
+test.after(async () => {
+  if (serverHandle) await new Promise((r) => serverHandle.close(r));
+});
+
+async function httpJson(route, opts = {}) {
+  const res = await fetch(`${baseUrl}${route}`, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+  });
+  const body = await res.json().catch(() => ({}));
+  return { status: res.status, headers: res.headers, body };
+}
+
+test('1. CSV Edge-Case Parser: handles missing values, zero denominators, duplicates, extreme sensors, invalid dates, and defects > output', () => {
+  const csvPath = path.join(__dirname, '..', 'data', 'factoryguard_edge_cases.csv');
+  const csvText = fs.readFileSync(csvPath, 'utf8');
+  const res = parseCsvDataset(csvText);
+
+  assert.equal(res.valid, true);
+  assert.ok(res.summary.acceptedCount > 80);
+  assert.ok(res.summary.rejectedCount >= 2, 'Expected NOT_A_DATE and exact duplicate row rejected');
+  assert.ok(res.rejected.some((r) => r.errors.some((e) => e.includes('NOT_A_DATE'))));
+  assert.ok(res.warnings.some((w) => w.flags.includes('ZERO_PLANNED_OUTPUT')));
+  assert.ok(res.warnings.some((w) => w.flags.includes('MISSING_VIBRATION')));
+  assert.ok(res.warnings.some((w) => w.flags.includes('UNKNOWN_MACHINE')));
+  assert.ok(res.warnings.some((w) => w.flags.includes('EXTREME_TEMPERATURE')));
+
+  const empty = parseCsvDataset('');
+  assert.equal(empty.valid, false);
+  const badHeaders = parseCsvDataset('A,B,C\n1,2,3');
+  assert.equal(badHeaders.valid, false);
+});
+
+test('2. Deterministic Risk Prioritization (35/25/25/15) & Unavailable handling for missing data', () => {
+  const calc = computePriorityScore({ severity: 80, evidence: 100, impact: 60, urgency: 40 });
+  assert.equal(calc.score, 80 * 0.35 + 100 * 0.25 + 60 * 0.25 + 40 * 0.15); // 74
+  assert.equal(computePriorityScore({ severity: null, evidence: 80, impact: 60, urgency: 40 }), null);
+
+  const evalRes = evaluateRisks({
+    records: [
+      { timestamp: '2026-12-15T10:00:00+05:30', timestampMs: 1000, machine: 'M-01', orderId: 'ORD-MISS', tempC: 72, vibMmS: null, outputActual: 0, outputPlan: 0, defects: 0, matAvail: null, matReq: null, workersAvail: 4, workersReq: 4, deadline: '', deadlineMs: null },
+    ],
+    machines: [{ id: 'M-01', sector: 'Sector A', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], operationalStatus: 'Online' }],
+    orders: [{ orderId: 'ORD-MISS', sector: 'Sector A', machineId: 'M-01' }],
+    customers: [],
+    workers: [],
+    thresholds: DEFAULT_THRESHOLDS,
+    referenceTimeIso: '2026-12-15T12:00:00+05:30',
+  });
+
+  const machineRisk = evalRes.risks.find((r) => r.riskId === 'RSK-MCH-M-01');
+  assert.equal(machineRisk.status, 'Unavailable');
+  assert.equal(machineRisk.score, null);
+  const deliveryRisk = evalRes.risks.find((r) => r.riskId === 'RSK-DLV-ORD-MISS');
+  assert.equal(deliveryRisk.status, 'Unavailable');
+});
+
+test('3. Scenarios A, B, and C: Normal has zero false criticals; C links M-201 and ORD-4082 with simulated clock', () => {
+  const evalA = evaluateRisks({
+    records: SCENARIOS.A.records,
+    machines: [{ id: 'M-01' }, { id: 'M-02' }, { id: 'M-201' }],
+    orders: [{ orderId: 'ORD-1001' }, { orderId: 'ORD-1002' }, { orderId: 'ORD-1003' }],
+    customers: [],
+    workers: [],
+    thresholds: DEFAULT_THRESHOLDS,
+    referenceTimeIso: SCENARIOS.A.referenceTimeIso,
+    scenarioTag: SCENARIOS.A.name,
+  });
+  assert.equal(evalA.risks.filter((r) => r.status === 'Critical').length, 0);
+
+  const evalC = evaluateRisks({
+    records: SCENARIOS.C.records,
+    machines: [
+      { id: 'M-201', sector: 'Sector A — Fabrication', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], freeCapacityUnits: 0, operationalStatus: 'Online' },
+      { id: 'M-03', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], freeCapacityUnits: 60, operationalStatus: 'Online' },
+    ],
+    orders: [{ orderId: 'ORD-4082', sector: 'Sector A — Fabrication', machineId: 'M-201', customerId: 'CUST-01' }],
+    customers: [{ customerId: 'CUST-01', companyName: 'Tata Motors EV', slaPriority: 'Tier-1', historicalOnTimePct: 96.2 }],
+    workers: [],
+    thresholds: DEFAULT_THRESHOLDS,
+    referenceTimeIso: SCENARIOS.C.referenceTimeIso,
+    scenarioTag: SCENARIOS.C.name,
+  });
+
+  assert.ok(evalC.risks.some((r) => r.category === 'Machine' && r.targetId === 'M-201' && r.status === 'Critical'));
+  assert.ok(evalC.risks.some((r) => r.category === 'Material' && r.orderId === 'ORD-4082'));
+  assert.ok(evalC.risks.some((r) => r.category === 'Workforce' && r.orderId === 'ORD-4082'));
+  const plan = buildRecoveryPlan({
+    orderId: 'ORD-4082',
+    evaluation: evalC,
+    machines: [
+      { id: 'M-201', sector: 'Sector A — Fabrication', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], freeCapacityUnits: 0, operationalStatus: 'Online' },
+      { id: 'M-03', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], freeCapacityUnits: 60, operationalStatus: 'Online' },
+    ],
+    workers: [],
+  });
+  assert.ok(plan.alternativeMachineChecks.some((m) => m.machineId === 'M-03' && m.feasible === true));
+});
+
+test('4. Auth & RBAC Rules: Worker ID+988573, Manager 988573+Email+8-digit 98857368, Factory Isolation, and Unauthorized Blocks', async () => {
+  // Unauthenticated access blocked
+  const unauth = await httpJson('/api/state');
+  assert.equal(unauth.status, 401);
+
+  // Reject invalid factory code
+  const badFac = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-999', factoryCode: '000000', password: 'password123' }),
+  });
+  assert.equal(badFac.status, 403);
+
+  // Reject invalid 8-digit manager code
+  const badMgr = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'bad@tcs.com', managerCode: '11112222', password: 'password123' }),
+  });
+  assert.equal(badMgr.status, 403);
+
+  // Valid Worker signup (Employee ID + Factory Code 988573 + Password) & signin (Employee ID + Password only)
+  const wUp = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-501', factoryCode: '988573', skill: 'Fabricator', shift: 'Day', password: 'workerpass' }),
+  });
+  assert.equal(wUp.status, 201);
+
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-501', password: 'workerpass' }),
+  });
+  assert.equal(wIn.status, 200);
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  // Worker cannot view financial reports/thresholds or update thresholds
+  const wState = await httpJson('/api/state', { headers: { Cookie: workerCookie } });
+  assert.equal(wState.status, 200);
+  assert.ok(wState.body.workerView);
+  assert.equal(wState.body.businessImpact, undefined);
+
+  const wThresh = await httpJson('/api/thresholds', {
+    method: 'PUT',
+    headers: { Cookie: workerCookie },
+    body: JSON.stringify({ tempWarningC: 99 }),
+  });
+  assert.equal(wThresh.status, 403);
+
+  // Valid Manager signup (Factory Code 988573 + Email + Password + 8-digit 98857368)
+  const mUp = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', managerCode: '98857368', password: 'mgrpassword' }),
+  });
+  assert.equal(mUp.status, 201);
+  const mgrCookie = mUp.headers.get('set-cookie').split(';')[0];
+
+  // Manager in factory 774411 is isolated from factory 988573
+  const mOther = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '774411', email: 'other.mgr@tcs-plant.in', managerCode: '98857368', password: 'mgrpassword' }),
+  });
+  assert.equal(mOther.status, 201);
+  const otherCookie = mOther.headers.get('set-cookie').split(';')[0];
+  const otherState = await httpJson('/api/state', { headers: { Cookie: otherCookie } });
+  assert.equal(otherState.body.factory.factoryCode, '774411');
+  assert.equal(otherState.body.evaluation.orderAssessments.some((o) => o.orderId === 'ORD-4082'), false);
+
+  // Manager in 988573 runs Workforce Request -> Worker Accept -> Double Allocation Prevention
+  const wReq = await httpJson('/api/workforce/requests', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ sector: 'Sector A — Fabrication', skill: 'Fabricator', count: 1, shift: 'Day', mode: 'broadcast', reason: 'Shortage test' }),
+  });
+  assert.equal(wReq.status, 201);
+  assert.ok(wReq.body.request.eligibleEmployeeIds.includes('EMP-501'));
+
+  const accept1 = await httpJson('/api/workforce/respond', {
+    method: 'POST',
+    headers: { Cookie: workerCookie },
+    body: JSON.stringify({ requestId: wReq.body.request.requestId, decision: 'Accept' }),
+  });
+  assert.equal(accept1.status, 200);
+
+  // Second request should NOT match EMP-501 because EMP-501 is now Assigned (prevents double-allocation)
+  const wReq2 = await httpJson('/api/workforce/requests', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ sector: 'Sector C — Assembly & QA', skill: 'Fabricator', count: 1, shift: 'Day', mode: 'broadcast', reason: 'Second request' }),
+  });
+  assert.equal(wReq2.body.request.eligibleEmployeeIds.includes('EMP-501'), false);
+
+  // Escalation workflow: Critical escalation cannot resolve without resolutionDetails
+  const esc = await httpJson('/api/escalations', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ description: 'M-201 critical temp', reason: 'Unresolved after inspection', severity: 'Critical' }),
+  });
+  assert.equal(esc.status, 201);
+
+  const badResolve = await httpJson(`/api/escalations/${esc.body.escalation.escalationId}`, {
+    method: 'PATCH',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ status: 'Resolved', resolutionDetails: '' }),
+  });
+  assert.equal(badResolve.status, 400);
+
+  const goodResolve = await httpJson(`/api/escalations/${esc.body.escalation.escalationId}`, {
+    method: 'PATCH',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ status: 'Resolved', resolutionDetails: 'Cooling valve replaced and verified under load' }),
+  });
+  assert.equal(goodResolve.status, 200);
+  assert.equal(goodResolve.body.escalation.status, 'Resolved');
+
+  // AI fallback or live API returns valid structured explanation
+  const aiRes = await httpJson('/api/ai/explain', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ perspective: 'manager' }),
+  });
+  assert.equal(aiRes.status, 200);
+  assert.ok(aiRes.body.whatDetected.length > 0);
+});
+
+test('5. 20-Machine Fleet, Worker Problem Reporting, Manager SLA Timeout -> AI Auto-Decision, Manager Verify/Override, and Live Demand Rebalancing', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-501', password: 'workerpass' }),
+  });
+  assert.equal(wIn.status, 200);
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  // Confirm 20 machines configured, each with assignedMembers
+  const st0 = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(st0.body.machines.length, 20);
+  assert.ok(st0.body.machines.every((m) => Array.isArray(m.assignedMembers) && m.assignedMembers.length > 0));
+
+  // Worker reports a machine problem on M-201 with short SLA
+  const report = await httpJson('/api/incidents/report', {
+    method: 'POST',
+    headers: { Cookie: workerCookie },
+    body: JSON.stringify({
+      machineId: 'M-201',
+      severity: 'Critical',
+      problemType: 'Thermal Spike',
+      description: 'Spindle temp 92C and heavy bearing chatter',
+      responseWindowSeconds: 5,
+    }),
+  });
+  assert.equal(report.status, 201);
+  const incId = report.body.incident.incidentId;
+
+  // Trigger SLA timeout -> AI automatically manages workload & worker reassignments
+  const slaRes = await httpJson(`/api/incidents/${incId}/evaluate-sla`, {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ forceTimeout: true }),
+  });
+  assert.equal(slaRes.status, 200);
+  assert.equal(slaRes.body.incident.status, 'AI Auto-Managed (Pending Manager Verify)');
+  assert.ok(slaRes.body.decision.backupMachineId);
+  assert.ok(slaRes.body.decision.reassignedWorkers.length >= 1);
+
+  // Worker dashboard receives change notification
+  const wStateAfter = await httpJson('/api/state', { headers: { Cookie: workerCookie } });
+  assert.ok(wStateAfter.body.workerView.notifications.some((n) => n.source === 'AI_AUTO_DECISION'));
+
+  // Manager verifies or overrides the AI decision
+  const verRes = await httpJson(`/api/incidents/${incId}/manager-verify`, {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ action: 'verify' }),
+  });
+  assert.equal(verRes.status, 200);
+  assert.equal(verRes.body.incident.status, 'Verified by Manager');
+
+  // Live Demand surge automatically adjusts machine workload & supply + notifies Manager
+  const demRes = await httpJson('/api/demand/update', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ orderId: 'ORD-1001', newDemandUnits: 150, reason: 'EV customer surge' }),
+  });
+  assert.equal(demRes.status, 200);
+  assert.equal(demRes.body.demandItem.currentDemandUnits, 150);
+  assert.ok(demRes.body.adjustedMachines.length >= 1);
+});
+
+test('6. Workforce Overview (1-20), Tata Live Demand API, Technician Query AI -> Machine #21 + Off-Shift Callout, and Manager CSV Prediction Dashboard', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-501', password: 'workerpass' }),
+  });
+  assert.equal(wIn.status, 200);
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  // Verify Manager overview includes workers available, working, off-shift reserve, and 1-20 machine-worker map
+  const st0 = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.ok(st0.body.workforceOverview.workersAvailableCount > 0);
+  assert.ok(st0.body.workforceOverview.workersWorkingCount > 0);
+  assert.ok(st0.body.workforceOverview.offShiftExtraCount >= 5);
+  assert.equal(st0.body.workforceOverview.machineWorkerMap[0].machineNumber, 1);
+  assert.equal(st0.body.workforceOverview.machineWorkerMap[19].machineNumber, 20);
+
+  // Verify Tata Live Demand API refresh
+  const tataRes = await httpJson('/api/demand/tata-live/refresh', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+  });
+  assert.equal(tataRes.status, 200);
+  assert.ok(tataRes.body.currentDemandRateUnitsPerHr > 0);
+
+  // Technician submits query: add 1 new CNC machine (#21) + increase demand + notify off-shift extra workers
+  const tqRes = await httpJson('/api/technician/query', {
+    method: 'POST',
+    headers: { Cookie: workerCookie },
+    body: JSON.stringify({
+      query: 'Commissioned 1 new CNC Press machine in Sector C and Tata demand increased by +85 units on ORD-4082. Need extra off-shift crew.',
+    }),
+  });
+  assert.equal(tqRes.status, 201);
+  assert.equal(tqRes.body.totalMachines, 21);
+  assert.equal(tqRes.body.queryRecord.addedMachines[0].machineNumber, 21);
+  assert.equal(tqRes.body.queryRecord.addedMachines[0].id, 'M-21');
+  assert.ok(tqRes.body.queryRecord.offShiftWorkersNotified.length > 0);
+
+  // Manager dashboard automatically reflects #21 machine & notification
+  const st1 = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(st1.body.machines.length, 21);
+  assert.ok(st1.body.machines.some((m) => m.machineNumber === 21 && m.id === 'M-21'));
+  assert.ok(st1.body.managerNotifications.some((n) => n.type === 'TECHNICIAN_AI_UPDATE'));
+
+  // Manager CSV upload + AI Future Prediction Dashboard
+  const sampleCsv = [
+    'Timestamp,Machine,Order,Temp (°C),Vib (mm/s),Output / Plan,Defects,Mat (Avail/Req),Workers,Deadline',
+    '2026-12-15T06:00:00+05:30,M-201,ORD-4082,89.5,4.9,70/100,6,80/140,3/5,2026-12-15T18:00:00+05:30',
+    '2026-12-15T09:00:00+05:30,M-21,ORD-1001,71.0,2.0,90/120,1,110/130,2/3,2026-12-16T08:00:00+05:30',
+  ].join('\n');
+
+  const predRes = await httpJson('/api/predictions/analyze-csv', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ csvText: sampleCsv, filename: 'mgr_forecast_test.csv', commitDataset: true }),
+  });
+  assert.equal(predRes.status, 200);
+  assert.ok(predRes.body.report.futureDemandUnits > predRes.body.report.currentTotalDemand);
+  assert.ok(predRes.body.report.totalSupplyIncreaseNeeded > 0);
+  assert.ok(predRes.body.report.totalExtraWorkersNeeded > 0);
+  assert.ok(predRes.body.report.atRiskMachines.some((m) => m.machineId === 'M-201'));
+
+  // Supervisor signs up & uses Chatbot ("1 new machine added" and "demand increased in 10% tomorrow") -> auto-updates #22 + Manager assignments
+  const supUp = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', email: 'sup.floor@tcs-plant.in', sector: 'Sector B — Precision CNC', password: 'suppassword' }),
+  });
+  assert.equal(supUp.status, 201);
+  const supCookie = supUp.headers.get('set-cookie').split(';')[0];
+
+  const supChat1 = await httpJson('/api/supervisor/chat', {
+    method: 'POST',
+    headers: { Cookie: supCookie },
+    body: JSON.stringify({ message: '1 new machine added' }),
+  });
+  assert.equal(supChat1.status, 201);
+  assert.equal(supChat1.body.totalMachines, 22);
+  assert.equal(supChat1.body.queryRecord.addedMachines[0].machineNumber, 22);
+  assert.equal(supChat1.body.queryRecord.addedMachines[0].id, 'M-22');
+
+  const supChat2 = await httpJson('/api/supervisor/chat', {
+    method: 'POST',
+    headers: { Cookie: supCookie },
+    body: JSON.stringify({ message: 'demand increased in 10% tomorrow' }),
+  });
+  assert.equal(supChat2.status, 201);
+  assert.ok(supChat2.body.queryRecord.demandDeltaUnits > 0 || supChat2.body.queryRecord.demandDeltaPct > 0);
+
+  const st2 = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.ok(st2.body.machines.some((m) => m.machineNumber === 22 && m.id === 'M-22'));
+  assert.ok(st2.body.managerNotifications.some((n) => n.type === 'SUPERVISOR_CHATBOT_AI_UPDATE'));
+});

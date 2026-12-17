@@ -1,0 +1,534 @@
+/**
+ * Unified Persistent Store for FactoryGuard AI (TCS Inventory)
+ * Supports dedicated PostgreSQL DB (factoryguard_tcs_db) when PGPASSWORD is set,
+ * and automatic persistent JSON file storage (data/factoryguard_db.json) otherwise.
+ */
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { Pool } = require('pg');
+const { DEFAULT_THRESHOLDS } = require('./engines/riskEngine');
+
+const DATA_FILE = path.join(__dirname, '..', 'data', 'factoryguard_db.json');
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  const [salt, keyHex] = String(storedHash || '').split(':');
+  if (!salt || !keyHex) return false;
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  const derivedBuf = crypto.scryptSync(String(password), salt, 64);
+  if (keyBuf.length !== derivedBuf.length) return false;
+  return crypto.timingSafeEqual(keyBuf, derivedBuf);
+}
+
+function hashToken(rawToken) {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+function createInitialFactoryState(factoryCode) {
+  const isPrimary = factoryCode === (process.env.FACTORY_CODE || '988573');
+  return {
+    factoryCode,
+    factoryName: isPrimary ? 'TCS Inventory Smart Plant A' : 'TCS Inventory Aux Plant B',
+    location: isPrimary ? 'Pune Industrial Corridor' : 'Chennai Tech Park',
+    thresholds: { ...DEFAULT_THRESHOLDS },
+    activeScenario: null,
+    referenceTimeIso: '2026-12-15T12:00:00+05:30',
+    customers: isPrimary
+      ? [
+          { customerId: 'CUST-01', companyName: 'Tata Motors EV Powertrain', tier: 'Tier-1', region: 'Pune', contractValueUsd: 480000, slaPriority: 'Tier-1', historicalOnTimePct: 96.2 },
+          { customerId: 'CUST-02', companyName: 'Bharat Heavy Electricals', tier: 'Enterprise', region: 'Hyderabad', contractValueUsd: 320000, slaPriority: 'Tier-1', historicalOnTimePct: 93.8 },
+          { customerId: 'CUST-03', companyName: 'Mahindra Aero Structures', tier: 'Tier-1', region: 'Bengaluru', contractValueUsd: 275000, slaPriority: 'Tier-2', historicalOnTimePct: 97.4 },
+          { customerId: 'CUST-04', companyName: 'Larsen Precision Systems', tier: 'Enterprise', region: 'Mumbai', contractValueUsd: 190000, slaPriority: 'Tier-2', historicalOnTimePct: 91.5 },
+          { customerId: 'CUST-05', companyName: 'Reliance Energy Storage', tier: 'Strategic', region: 'Jamnagar', contractValueUsd: 410000, slaPriority: 'Tier-1', historicalOnTimePct: 94.9 },
+        ]
+      : [
+          { customerId: 'CUST-B1', companyName: 'Southern Grid Components', tier: 'Standard', region: 'Chennai', contractValueUsd: 140000, slaPriority: 'Tier-2', historicalOnTimePct: 95.0 },
+        ],
+    sectors: isPrimary
+      ? [
+          {
+            id: 'SEC-A',
+            name: 'Sector A — Fabrication',
+            site: 'Site A',
+            supervisorId: 'SUP-201',
+            supervisorName: 'R. Deshmukh',
+            requiredSkills: { Fabricator: 3, Electrician: 2, 'Site Supervisor': 1 },
+            productionTarget: 220,
+            completedQty: 162,
+          },
+          {
+            id: 'SEC-B',
+            name: 'Sector B — Precision CNC',
+            site: 'Site B',
+            supervisorId: 'SUP-202',
+            supervisorName: 'K. Nair',
+            requiredSkills: { 'CNC Operator': 3, Electrician: 1, 'QA Inspector': 1 },
+            productionTarget: 240,
+            completedQty: 204,
+          },
+          {
+            id: 'SEC-C',
+            name: 'Sector C — Assembly & QA',
+            site: 'Site C',
+            supervisorId: 'SUP-203',
+            supervisorName: 'M. Kulkarni',
+            requiredSkills: { 'QA Inspector': 2, Fabricator: 2, Electrician: 1 },
+            productionTarget: 200,
+            completedQty: 178,
+          },
+        ]
+      : [
+          {
+            id: 'SEC-B1',
+            name: 'Aux Sector 1',
+            site: 'Site D',
+            supervisorId: 'SUP-901',
+            supervisorName: 'V. Rao',
+            requiredSkills: { Fabricator: 2 },
+            productionTarget: 100,
+            completedQty: 88,
+          },
+        ],
+    machines: isPrimary
+      ? [
+          { machineNumber: 1, id: 'M-01', name: 'CNC Milling Unit 01', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-B2'], capacityUnits: 100, workloadUnits: 55, freeCapacityUnits: 45, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 110, supplyUnitsReq: 100, assignedMembers: ['EMP-106', 'EMP-109'] },
+          { machineNumber: 2, id: 'M-02', name: 'Hydraulic Press 02', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400', 'DIE-420'], capacityUnits: 100, workloadUnits: 75, freeCapacityUnits: 25, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 125, supplyUnitsReq: 120, assignedMembers: ['EMP-101', 'EMP-110'] },
+          { machineNumber: 3, id: 'M-03', name: 'Precision Lathe 03', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-C4'], capacityUnits: 120, workloadUnits: 50, freeCapacityUnits: 70, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 140, supplyUnitsReq: 120, assignedMembers: ['EMP-111'] },
+          { machineNumber: 4, id: 'M-04', name: 'Robotic Welder 04', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['ARC-9', 'MIG-2'], capacityUnits: 100, workloadUnits: 70, freeCapacityUnits: 30, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 110, supplyUnitsReq: 120, assignedMembers: ['EMP-102', 'EMP-112'] },
+          { machineNumber: 5, id: 'M-05', name: 'Final QA Assembly 05', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO', 'TORQ-8'], capacityUnits: 100, workloadUnits: 50, freeCapacityUnits: 50, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 155, supplyUnitsReq: 150, assignedMembers: ['EMP-107'] },
+          { machineNumber: 6, id: 'M-06', name: 'CNC Turning Cell 06', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-B2'], capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 80, assignedMembers: ['EMP-113'] },
+          { machineNumber: 7, id: 'M-07', name: 'Stamping Line 07', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400'], capacityUnits: 100, workloadUnits: 45, freeCapacityUnits: 55, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 100, supplyUnitsReq: 90, assignedMembers: ['EMP-114'] },
+          { machineNumber: 8, id: 'M-08', name: 'Laser Cutter 08', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['ARC-9'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-115'] },
+          { machineNumber: 9, id: 'M-09', name: '5-Axis Profiler 09', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'ROTOR-7'], capacityUnits: 110, workloadUnits: 30, freeCapacityUnits: 80, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 115, supplyUnitsReq: 100, assignedMembers: ['EMP-116'] },
+          { machineNumber: 10, id: 'M-10', name: 'Automated Riveter 10', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 100, supplyUnitsReq: 95, assignedMembers: ['EMP-117'] },
+          { machineNumber: 11, id: 'M-11', name: 'Induction Heater 11', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-420'], capacityUnits: 100, workloadUnits: 50, freeCapacityUnits: 50, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 105, supplyUnitsReq: 100, assignedMembers: ['EMP-118'] },
+          { machineNumber: 12, id: 'M-12', name: 'Gear Hobber 12', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-C4'], capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 85, assignedMembers: ['EMP-119'] },
+          { machineNumber: 13, id: 'M-13', name: 'Plasma Seam Welder 13', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['MIG-2'], capacityUnits: 100, workloadUnits: 45, freeCapacityUnits: 55, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 85, supplyUnitsReq: 80, assignedMembers: ['EMP-120'] },
+          { machineNumber: 14, id: 'M-14', name: 'Surface Grinder 14', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-B2'], capacityUnits: 100, workloadUnits: 30, freeCapacityUnits: 70, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 80, supplyUnitsReq: 75, assignedMembers: ['EMP-121'] },
+          { machineNumber: 15, id: 'M-15', name: 'Torque Test Rig 15', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['TORQ-8'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 100, supplyUnitsReq: 90, assignedMembers: ['EMP-104'] },
+          { machineNumber: 16, id: 'M-16', name: 'Rotor Balancing 16', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO', 'TORQ-8'], capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-122'] },
+          { machineNumber: 17, id: 'M-17', name: 'Die Forging Unit 17', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400'], capacityUnits: 100, workloadUnits: 55, freeCapacityUnits: 45, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 110, supplyUnitsReq: 100, assignedMembers: ['EMP-103'] },
+          { machineNumber: 18, id: 'M-18', name: 'Boring Mill 18', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], capacityUnits: 100, workloadUnits: 25, freeCapacityUnits: 75, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 80, assignedMembers: ['EMP-105'] },
+          { machineNumber: 19, id: 'M-19', name: 'Thermal Cure Chamber 19', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-108'] },
+          { machineNumber: 20, id: 'M-201', name: 'Heavy Rotor CNC 20 (M-201)', sector: 'Sector A — Fabrication', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'ROTOR-7'], capacityUnits: 100, workloadUnits: 80, freeCapacityUnits: 20, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-4082', supplyUnitsAvail: 95, supplyUnitsReq: 120, assignedMembers: ['EMP-101', 'EMP-102'] },
+        ]
+      : [
+          { machineNumber: 1, id: 'M-B1', name: 'Aux Lathe B1', sector: 'Aux Sector 1', processType: 'Lathe', tooling: ['TOOL-X'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: null, supplyUnitsAvail: 60, supplyUnitsReq: 50, assignedMembers: [] },
+        ],
+    orders: isPrimary
+      ? [
+          { orderId: 'ORD-1001', productName: 'EV Stator Housing Batch', customerId: 'CUST-01', sector: 'Sector B — Precision CNC', machineId: 'M-01', unitValueUsd: 620 },
+          { orderId: 'ORD-1002', productName: 'High-Torque Busbar Assembly', customerId: 'CUST-02', sector: 'Sector B — Precision CNC', machineId: 'M-03', unitValueUsd: 480 },
+          { orderId: 'ORD-1003', productName: 'Aero Bracket Forging', customerId: 'CUST-03', sector: 'Sector A — Fabrication', machineId: 'M-02', unitValueUsd: 540 },
+          { orderId: 'ORD-1004', productName: 'Switchgear Enclosure Frame', customerId: 'CUST-04', sector: 'Sector A — Fabrication', machineId: 'M-04', unitValueUsd: 390 },
+          { orderId: 'ORD-1005', productName: 'Battery Cooling Manifold', customerId: 'CUST-05', sector: 'Sector C — Assembly & QA', machineId: 'M-05', unitValueUsd: 510 },
+          { orderId: 'ORD-4082', productName: 'EV Traction Rotor Core', customerId: 'CUST-01', sector: 'Sector A — Fabrication', machineId: 'M-201', unitValueUsd: 780 },
+        ]
+      : [],
+    workers: isPrimary
+      ? [
+          { employeeId: 'EMP-101', fullName: 'Arjun Verma', skill: 'Fabricator', qualification: 'Level-3 Certified', experienceYears: 5, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-201', assignedTaskId: null },
+          { employeeId: 'EMP-102', fullName: 'Priya Nair', skill: 'Electrician', qualification: 'HV Industrial', experienceYears: 6, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-201', assignedTaskId: null },
+          { employeeId: 'EMP-103', fullName: 'Rohan Patil', skill: 'Electrician', qualification: 'HV Industrial', experienceYears: 4, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-17', assignedTaskId: null },
+          { employeeId: 'EMP-104', fullName: 'Sneha Iyer', skill: 'Fabricator', qualification: 'Level-3 Certified', experienceYears: 7, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-15', assignedTaskId: null },
+          { employeeId: 'EMP-105', fullName: 'Vikram Singh', skill: 'Fabricator', qualification: 'Level-2 Certified', experienceYears: 3, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-18', assignedTaskId: null },
+          { employeeId: 'EMP-106', fullName: 'Deepak Joshi', skill: 'CNC Operator', qualification: '5-Axis Specialist', experienceYears: 8, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-01', assignedTaskId: null },
+          { employeeId: 'EMP-107', fullName: 'Meera Krishnan', skill: 'QA Inspector', qualification: 'ISO-9001 Lead', experienceYears: 6, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-05', assignedTaskId: null },
+          { employeeId: 'EMP-108', fullName: 'Karan Mehta', skill: 'Site Supervisor', qualification: 'Plant Safety L4', experienceYears: 9, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-19', assignedTaskId: null },
+          { employeeId: 'EMP-109', fullName: 'Ananya Rao', skill: 'CNC Operator', qualification: '5-Axis Specialist', experienceYears: 4, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-01', assignedTaskId: null },
+          { employeeId: 'EMP-110', fullName: 'Siddharth Gupta', skill: 'Fabricator', qualification: 'Level-3 Certified', experienceYears: 5, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-02', assignedTaskId: null },
+          { employeeId: 'EMP-111', fullName: 'Neha Kulkarni', skill: 'CNC Operator', qualification: 'Lathe Lead', experienceYears: 6, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-03', assignedTaskId: null },
+          { employeeId: 'EMP-112', fullName: 'Rahul Sharma', skill: 'Maintenance Tech', qualification: 'Robotics L3', experienceYears: 7, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-04', assignedTaskId: null },
+          { employeeId: 'EMP-113', fullName: 'Pooja Menon', skill: 'CNC Operator', qualification: 'Turning Tech', experienceYears: 4, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-06', assignedTaskId: null },
+          { employeeId: 'EMP-114', fullName: 'Amit Tiwari', skill: 'Fabricator', qualification: 'Stamping L2', experienceYears: 5, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-07', assignedTaskId: null },
+          { employeeId: 'EMP-115', fullName: 'Divya Shetty', skill: 'Maintenance Tech', qualification: 'Laser Optics', experienceYears: 5, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-08', assignedTaskId: null },
+          { employeeId: 'EMP-116', fullName: 'Nikhil Bansal', skill: 'CNC Operator', qualification: '5-Axis Specialist', experienceYears: 6, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-09', assignedTaskId: null },
+          { employeeId: 'EMP-117', fullName: 'Kavita Das', skill: 'QA Inspector', qualification: 'ISO-9001', experienceYears: 4, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-10', assignedTaskId: null },
+          { employeeId: 'EMP-118', fullName: 'Suresh Babu', skill: 'Electrician', qualification: 'Thermal Induction', experienceYears: 8, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-11', assignedTaskId: null },
+          { employeeId: 'EMP-119', fullName: 'Tarun Khanna', skill: 'CNC Operator', qualification: 'Gear Precision', experienceYears: 5, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-12', assignedTaskId: null },
+          { employeeId: 'EMP-120', fullName: 'Manoj Kumar', skill: 'Fabricator', qualification: 'Plasma Weld L3', experienceYears: 6, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-13', assignedTaskId: null },
+          { employeeId: 'EMP-121', fullName: 'Swati Mishra', skill: 'CNC Operator', qualification: 'Surface Metrology', experienceYears: 4, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-14', assignedTaskId: null },
+          { employeeId: 'EMP-122', fullName: 'Harish Reddy', skill: 'Maintenance Tech', qualification: 'Rotor Diagnostics', experienceYears: 7, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-16', assignedTaskId: null },
+          { employeeId: 'EMP-123', fullName: 'Rajesh Kulkarni', skill: 'Fabricator', qualification: 'Level-3 Certified', experienceYears: 6, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Night', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
+          { employeeId: 'EMP-124', fullName: 'Sunita Verma', skill: 'CNC Operator', qualification: '5-Axis Specialist', experienceYears: 5, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Night', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
+          { employeeId: 'EMP-125', fullName: 'Arvind Nair', skill: 'Maintenance Tech', qualification: 'Spindle & CNC L4', experienceYears: 8, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Night', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
+          { employeeId: 'EMP-126', fullName: 'Meenakshi Iyer', skill: 'Electrician', qualification: 'HV Industrial', experienceYears: 5, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Swing', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
+          { employeeId: 'EMP-127', fullName: 'Gaurav Deshpande', skill: 'CNC Operator', qualification: 'Precision Milling', experienceYears: 4, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Swing', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
+          { employeeId: 'EMP-128', fullName: 'Lakshmi Menon', skill: 'QA Inspector', qualification: 'ISO-9001 Lead', experienceYears: 6, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Night', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
+        ]
+      : [],
+    activeShift: 'Day',
+    records: isPrimary
+      ? [
+          { id: 'BASE-1', timestamp: '2026-12-15T09:00:00+05:30', timestampMs: Date.parse('2026-12-15T09:00:00+05:30'), machine: 'M-01', orderId: 'ORD-1001', tempC: 71.2, vibMmS: 2.1, outputActual: 68, outputPlan: 80, defects: 1, matAvail: 110, matReq: 100, workersAvail: 6, workersReq: 6, deadline: '2026-12-16T06:00:00+05:30', deadlineMs: Date.parse('2026-12-16T06:00:00+05:30'), flags: ['LIVE_BASELINE'] },
+          { id: 'BASE-2', timestamp: '2026-12-15T09:30:00+05:30', timestampMs: Date.parse('2026-12-15T09:30:00+05:30'), machine: 'M-02', orderId: 'ORD-1003', tempC: 74.6, vibMmS: 2.3, outputActual: 88, outputPlan: 100, defects: 2, matAvail: 125, matReq: 120, workersAvail: 4, workersReq: 5, deadline: '2026-12-15T20:00:00+05:30', deadlineMs: Date.parse('2026-12-15T20:00:00+05:30'), flags: ['LIVE_BASELINE'] },
+          { id: 'BASE-3', timestamp: '2026-12-15T10:00:00+05:30', timestampMs: Date.parse('2026-12-15T10:00:00+05:30'), machine: 'M-03', orderId: 'ORD-1002', tempC: 67.4, vibMmS: 1.7, outputActual: 112, outputPlan: 120, defects: 0, matAvail: 140, matReq: 120, workersAvail: 5, workersReq: 5, deadline: '2026-12-16T10:00:00+05:30', deadlineMs: Date.parse('2026-12-16T10:00:00+05:30'), flags: ['LIVE_BASELINE'] },
+          { id: 'BASE-4', timestamp: '2026-12-15T10:30:00+05:30', timestampMs: Date.parse('2026-12-15T10:30:00+05:30'), machine: 'M-04', orderId: 'ORD-1004', tempC: 73.1, vibMmS: 2.6, outputActual: 70, outputPlan: 80, defects: 1, matAvail: 110, matReq: 120, workersAvail: 3, workersReq: 4, deadline: '2026-12-15T19:00:00+05:30', deadlineMs: Date.parse('2026-12-15T19:00:00+05:30'), flags: ['LIVE_BASELINE'] },
+          { id: 'BASE-5', timestamp: '2026-12-15T11:00:00+05:30', timestampMs: Date.parse('2026-12-15T11:00:00+05:30'), machine: 'M-05', orderId: 'ORD-1005', tempC: 66.8, vibMmS: 1.6, outputActual: 96, outputPlan: 100, defects: 1, matAvail: 155, matReq: 150, workersAvail: 5, workersReq: 5, deadline: '2026-12-16T12:00:00+05:30', deadlineMs: Date.parse('2026-12-16T12:00:00+05:30'), flags: ['LIVE_BASELINE'] },
+          { id: 'BASE-6', timestamp: '2026-12-15T11:30:00+05:30', timestampMs: Date.parse('2026-12-15T11:30:00+05:30'), machine: 'M-201', orderId: 'ORD-4082', tempC: 84.5, vibMmS: 4.3, outputActual: 74, outputPlan: 100, defects: 3, matAvail: 95, matReq: 120, workersAvail: 3, workersReq: 5, deadline: '2026-12-15T18:00:00+05:30', deadlineMs: Date.parse('2026-12-15T18:00:00+05:30'), flags: ['LIVE_BASELINE'] },
+        ]
+      : [],
+    uploadedDatasetMeta: null,
+    machineIncidents: [],
+    managerNotifications: [],
+    technicianQueries: [],
+    latestPredictionReport: null,
+    tataLiveDemand: {
+      customer: 'Tata Motors / TCS Inventory Demand Feed',
+      ticker: 'TATA-EV-OPS',
+      currentDemandRateUnitsPerHr: isPrimary ? 54 : 18,
+      baselineRateUnitsPerHr: isPrimary ? 46 : 16,
+      surgePct: isPrimary ? 17.4 : 12.5,
+      forecastNextShiftUnits: isPrimary ? 432 : 144,
+      signal: isPrimary ? 'Elevated EV Powertrain Pull' : 'Steady Component Pull',
+      apiSource: 'Server API Feed (.env AI Key + Telemetry)',
+      isAiGenerated: false,
+      lastPolledAt: '2026-12-15T12:00:00+05:30',
+    },
+    liveDemand: isPrimary
+      ? [
+          { orderId: 'ORD-4082', customerName: 'Tata Motors EV Powertrain', productName: 'EV Traction Rotor Core', baselineDemandUnits: 100, currentDemandUnits: 100, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:30:00+05:30', history: [] },
+          { orderId: 'ORD-1001', customerName: 'Tata Motors EV Powertrain', productName: 'EV Stator Housing Batch', baselineDemandUnits: 80, currentDemandUnits: 80, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
+          { orderId: 'ORD-1002', customerName: 'Bharat Heavy Electricals', productName: 'High-Torque Busbar Assembly', baselineDemandUnits: 120, currentDemandUnits: 120, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
+          { orderId: 'ORD-1003', customerName: 'Mahindra Aero Structures', productName: 'Aero Bracket Forging', baselineDemandUnits: 100, currentDemandUnits: 100, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
+          { orderId: 'ORD-1004', customerName: 'Larsen Precision Systems', productName: 'Switchgear Enclosure Frame', baselineDemandUnits: 80, currentDemandUnits: 80, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
+          { orderId: 'ORD-1005', customerName: 'Reliance Energy Storage', productName: 'Battery Cooling Manifold', baselineDemandUnits: 100, currentDemandUnits: 100, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
+        ]
+      : [],
+    workforceRequests: [],
+    notifications: [],
+    sectorIssues: [],
+    actions: [
+      {
+        actionId: 'ACT-1001',
+        riskId: 'RSK-MCH-M-201',
+        orderId: 'ORD-4082',
+        description: 'Inspect M-201 thermal cooling loop and spindle vibration sensor mount',
+        priority: 'High',
+        owner: 'Maintenance Team',
+        createdAt: '2026-12-15T11:32:00+05:30',
+        dueAt: '2026-12-15T13:00:00+05:30',
+        status: 'Pending',
+        notes: [],
+        history: [{ status: 'Pending', actor: 'System Risk Engine', at: '2026-12-15T11:32:00+05:30', note: 'Created from M-201 baseline threshold warning' }],
+      },
+    ],
+    escalations: [],
+    outcomes: {
+      baselineAvgResponseMins: 42,
+      baselineDisruptionsPerShift: 4,
+      beforeAfterRecords: [],
+    },
+  };
+}
+
+function createInitialDb() {
+  const primaryFactory = process.env.FACTORY_CODE || '988573';
+  return {
+    factories: {
+      [primaryFactory]: { factoryCode: primaryFactory, name: 'TCS Inventory Smart Plant A', location: 'Pune Industrial Corridor' },
+      '774411': { factoryCode: '774411', name: 'TCS Inventory Aux Plant B', location: 'Chennai Tech Park' },
+    },
+    users: [],
+    sessions: [],
+    factoryStates: {
+      [primaryFactory]: createInitialFactoryState(primaryFactory),
+      '774411': createInitialFactoryState('774411'),
+    },
+    auditLogs: [],
+  };
+}
+
+class StorageManager {
+  constructor() {
+    this.mode = 'file';
+    this.pool = null;
+    this.memDb = null;
+  }
+
+  async init() {
+    const hasPgPass = Boolean(String(process.env.PGPASSWORD || '').trim());
+    if (hasPgPass) {
+      const pool = new Pool({
+        host: process.env.PGHOST || 'localhost',
+        port: Number(process.env.PGPORT || 5432),
+        user: process.env.PGUSER || 'postgres',
+        password: process.env.PGPASSWORD,
+        database: process.env.PGDATABASE || 'factoryguard_tcs_db',
+      });
+      try {
+        await pool.query('SELECT 1');
+        this.pool = pool;
+        this.mode = 'postgres';
+        console.log(`Storage connected to isolated PostgreSQL DB: ${process.env.PGDATABASE || 'factoryguard_tcs_db'}`);
+        return;
+      } catch (err) {
+        console.warn(`PostgreSQL unavailable (${err.message}); falling back to persistent local DB file.`);
+        await pool.end().catch(() => {});
+      }
+    }
+
+    this.mode = 'file';
+    this._loadFileDb();
+    console.log(`Storage initialized with persistent file store: ${DATA_FILE}`);
+  }
+
+  _loadFileDb() {
+    if (!fs.existsSync(path.dirname(DATA_FILE))) {
+      fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+    }
+    if (fs.existsSync(DATA_FILE)) {
+      try {
+        this.memDb = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+        return;
+      } catch (_) {}
+    }
+    this.memDb = createInitialDb();
+    this._saveFileDb();
+  }
+
+  _saveFileDb() {
+    fs.writeFileSync(DATA_FILE, JSON.stringify(this.memDb, null, 2), 'utf8');
+  }
+
+  getStatus() {
+    return {
+      mode: this.mode,
+      database: this.mode === 'postgres' ? process.env.PGDATABASE || 'factoryguard_tcs_db' : 'data/factoryguard_db.json',
+    };
+  }
+
+  async getFactory(factoryCode) {
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query('SELECT factory_code, name, location FROM factories WHERE factory_code = $1 AND active = TRUE', [factoryCode]);
+      if (res.rowCount === 0) return null;
+      return { factoryCode: res.rows[0].factory_code, name: res.rows[0].name, location: res.rows[0].location };
+    }
+    return this.memDb.factories[factoryCode] || null;
+  }
+
+  async findUserByLogin({ role, identifier, factoryCode }) {
+    const norm = String(identifier || '').trim();
+    if (this.mode === 'postgres') {
+      if (role === 'worker') {
+        const res = await this.pool.query('SELECT * FROM users WHERE role = $1 AND LOWER(employee_id) = LOWER($2)', ['worker', norm]);
+        return res.rows[0] || null;
+      }
+      const res = await this.pool.query(
+        'SELECT * FROM users WHERE role = $1 AND factory_code = $2 AND (LOWER(email) = LOWER($3) OR LOWER(employee_id) = LOWER($3))',
+        [role, factoryCode, norm]
+      );
+      return res.rows[0] || null;
+    }
+
+    if (role === 'worker') {
+      return this.memDb.users.find((u) => u.role === 'worker' && (u.employee_id || '').toLowerCase() === norm.toLowerCase()) || null;
+    }
+    return (
+      this.memDb.users.find(
+        (u) =>
+          u.role === role &&
+          u.factory_code === factoryCode &&
+          ((u.email || '').toLowerCase() === norm.toLowerCase() || (u.employee_id || '').toLowerCase() === norm.toLowerCase())
+      ) || null
+    );
+  }
+
+  async createUser({ role, factoryCode, employeeId, email, fullName, sector, skills, shift, password }) {
+    const passwordHash = hashPassword(password);
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        `INSERT INTO users (role, factory_code, employee_id, email, full_name, sector, skills, shift, password_hash, last_login_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, NOW())
+         RETURNING *`,
+        [role, factoryCode, employeeId || null, email || null, fullName, sector || null, JSON.stringify(skills || []), shift || 'Day', passwordHash]
+      );
+      return res.rows[0];
+    }
+
+    if (employeeId && this.memDb.users.some((u) => (u.employee_id || '').toLowerCase() === employeeId.toLowerCase())) {
+      const err = new Error('Employee ID already exists');
+      err.code = '23505';
+      throw err;
+    }
+    if (email && this.memDb.users.some((u) => (u.email || '').toLowerCase() === email.toLowerCase())) {
+      const err = new Error('Email already exists');
+      err.code = '23505';
+      throw err;
+    }
+
+    const user = {
+      id: (this.memDb.users[this.memDb.users.length - 1]?.id || 0) + 1,
+      role,
+      factory_code: factoryCode,
+      employee_id: employeeId || null,
+      email: email || null,
+      full_name: fullName,
+      sector: sector || null,
+      skills: skills || [],
+      shift: shift || 'Day',
+      availability: 'Available',
+      password_hash: passwordHash,
+      created_at: new Date().toISOString(),
+      last_login_at: new Date().toISOString(),
+    };
+    this.memDb.users.push(user);
+
+    // Ensure registered worker is also represented in the factory workforce roster
+    if (role === 'worker' && employeeId) {
+      const state = await this.getFactoryState(factoryCode);
+      if (!state.workers.some((w) => w.employeeId.toLowerCase() === employeeId.toLowerCase())) {
+        const targetMachine = state.machines.find((m) => m.id === 'M-201') || state.machines[0];
+        if (targetMachine && !targetMachine.assignedMembers.includes(employeeId)) {
+          targetMachine.assignedMembers.push(employeeId);
+        }
+        state.workers.push({
+          employeeId,
+          fullName,
+          skill: (skills && skills[0]) || 'Fabricator',
+          qualification: 'Certified Operator',
+          experienceYears: 3,
+          sector: (targetMachine && targetMachine.sector) || sector || 'Sector A — Fabrication',
+          site: 'Site A',
+          shift: shift || 'Day',
+          availability: 'Available',
+          attendance: 'Present',
+          assignedMachineId: targetMachine ? targetMachine.id : null,
+          assignedTaskId: null,
+        });
+        await this.saveFactoryState(factoryCode, state);
+      }
+    }
+
+    this._saveFileDb();
+    return user;
+  }
+
+  async createSession(userId) {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    if (this.mode === 'postgres') {
+      await this.pool.query(
+        'INSERT INTO user_sessions (user_id, token_hash, expires_at) VALUES ($1, $2, $3)',
+        [userId, tokenHash, expiresAt]
+      );
+      await this.pool.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [userId]);
+      return rawToken;
+    }
+
+    this.memDb.sessions.push({ token_hash: tokenHash, user_id: userId, expires_at: expiresAt });
+    const u = this.memDb.users.find((x) => x.id === userId);
+    if (u) u.last_login_at = new Date().toISOString();
+    this._saveFileDb();
+    return rawToken;
+  }
+
+  async getUserBySession(rawToken) {
+    if (!rawToken) return null;
+    const tokenHash = hashToken(rawToken);
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        `SELECT u.* FROM user_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
+        [tokenHash]
+      );
+      return res.rows[0] || null;
+    }
+
+    const nowMs = Date.now();
+    const sess = this.memDb.sessions.find((s) => s.token_hash === tokenHash && Date.parse(s.expires_at) > nowMs);
+    if (!sess) return null;
+    return this.memDb.users.find((u) => u.id === sess.user_id) || null;
+  }
+
+  async deleteSession(rawToken) {
+    if (!rawToken) return;
+    const tokenHash = hashToken(rawToken);
+    if (this.mode === 'postgres') {
+      await this.pool.query('DELETE FROM user_sessions WHERE token_hash = $1', [tokenHash]);
+      return;
+    }
+    this.memDb.sessions = this.memDb.sessions.filter((s) => s.token_hash !== tokenHash);
+    this._saveFileDb();
+  }
+
+  async getFactoryState(factoryCode) {
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query('SELECT state_json FROM operational_state WHERE factory_code = $1', [factoryCode]);
+      if (res.rowCount > 0) return res.rows[0].state_json;
+      const fresh = createInitialFactoryState(factoryCode);
+      await this.saveFactoryState(factoryCode, fresh);
+      return fresh;
+    }
+    if (!this.memDb.factoryStates[factoryCode]) {
+      this.memDb.factoryStates[factoryCode] = createInitialFactoryState(factoryCode);
+      this._saveFileDb();
+    }
+    return this.memDb.factoryStates[factoryCode];
+  }
+
+  async saveFactoryState(factoryCode, stateJson) {
+    if (this.mode === 'postgres') {
+      await this.pool.query(
+        `INSERT INTO operational_state (factory_code, state_json, updated_at)
+         VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (factory_code) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW()`,
+        [factoryCode, JSON.stringify(stateJson)]
+      );
+      return;
+    }
+    this.memDb.factoryStates[factoryCode] = stateJson;
+    this._saveFileDb();
+  }
+
+  async appendAuditLog({ factoryCode, actorId, actorRole, actorLabel, eventType, details }) {
+    if (this.mode === 'postgres') {
+      await this.pool.query(
+        `INSERT INTO audit_logs (factory_code, actor_id, actor_role, actor_label, event_type, details)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+        [factoryCode, actorId || null, actorRole || null, actorLabel || null, eventType, JSON.stringify(details || {})]
+      );
+      return;
+    }
+    this.memDb.auditLogs.push({
+      id: this.memDb.auditLogs.length + 1,
+      factoryCode,
+      actorId,
+      actorRole,
+      actorLabel,
+      eventType,
+      details: details || {},
+      createdAt: new Date().toISOString(),
+    });
+    if (this.memDb.auditLogs.length > 500) {
+      this.memDb.auditLogs = this.memDb.auditLogs.slice(-500);
+    }
+    this._saveFileDb();
+  }
+
+  async getAuditLogs(factoryCode, limit = 40) {
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        'SELECT * FROM audit_logs WHERE factory_code = $1 ORDER BY id DESC LIMIT $2',
+        [factoryCode, limit]
+      );
+      return res.rows;
+    }
+    return this.memDb.auditLogs.filter((l) => l.factoryCode === factoryCode).slice(-limit).reverse();
+  }
+}
+
+module.exports = {
+  StorageManager,
+  hashPassword,
+  verifyPassword,
+  createInitialFactoryState,
+};

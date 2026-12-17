@@ -1,0 +1,671 @@
+/**
+ * Autonomous Decision, SLA Timeout Handler, Worker Reassignment,
+ * and Live Demand / Supply Workload Rebalancing Engine.
+ */
+const {
+  generateAutonomousDecisionNote,
+  analyzeTechnicianQueryWithAi,
+  fetchTataLiveDemandRate,
+  generatePredictionDashboardSummary,
+} = require('./aiEngine');
+
+async function executeAutonomousIncidentDecision(state, incident) {
+  const faultedMachine = (state.machines || []).find((m) => m.id === incident.machineId);
+  if (!faultedMachine) return null;
+
+  // 1. Place faulted machine on Maintenance Hold
+  faultedMachine.operationalStatus = 'Maintenance Hold';
+  const workloadToMove = faultedMachine.workloadUnits || 40;
+
+  // 2. Find best compatible healthy backup machine among the 20 machines
+  const candidates = (state.machines || []).filter(
+    (m) =>
+      m.id !== faultedMachine.id &&
+      m.operationalStatus === 'Online' &&
+      m.processType === faultedMachine.processType &&
+      (m.freeCapacityUnits || 0) >= workloadToMove
+  );
+  const fallbackCandidates =
+    candidates.length > 0
+      ? candidates
+      : (state.machines || []).filter(
+          (m) => m.id !== faultedMachine.id && m.operationalStatus === 'Online' && (m.freeCapacityUnits || 0) >= 20
+        );
+
+  const backupMachine = fallbackCandidates.sort((a, b) => (b.freeCapacityUnits || 0) - (a.freeCapacityUnits || 0))[0] || null;
+
+  const movedWorkload = backupMachine ? Math.min(workloadToMove, backupMachine.freeCapacityUnits || workloadToMove) : 0;
+  if (backupMachine && movedWorkload > 0) {
+    faultedMachine.workloadUnits = Math.max(0, (faultedMachine.workloadUnits || 0) - movedWorkload);
+    faultedMachine.freeCapacityUnits = Math.min(faultedMachine.capacityUnits || 100, (faultedMachine.freeCapacityUnits || 0) + movedWorkload);
+    backupMachine.workloadUnits = (backupMachine.workloadUnits || 0) + movedWorkload;
+    backupMachine.freeCapacityUnits = Math.max(0, (backupMachine.freeCapacityUnits || 0) - movedWorkload);
+  }
+
+  // 3. Reassign affected machine members & pull an available technician if needed
+  const reassignedWorkers = [];
+  const affectedWorkerIds = [...(faultedMachine.assignedMembers || [])];
+
+  affectedWorkerIds.forEach((empId) => {
+    const w = (state.workers || []).find((x) => x.employeeId === empId);
+    if (!w) return;
+    if (backupMachine) {
+      w.assignedMachineId = backupMachine.id;
+      w.sector = backupMachine.sector;
+      w.availability = 'Assigned';
+      w.assignedTaskId = incident.incidentId;
+      if (!backupMachine.assignedMembers.includes(empId)) {
+        backupMachine.assignedMembers.push(empId);
+      }
+      reassignedWorkers.push({ employeeId: empId, fullName: w.fullName, targetMachine: backupMachine.id, role: 'Production Continuity' });
+    }
+  });
+
+  // Assign an unallocated Maintenance / Electrician technician to inspect the faulted machine
+  const tech = (state.workers || []).find(
+    (w) => w.availability === 'Available' && !w.assignedTaskId && ['Maintenance Tech', 'Electrician', 'CNC Operator'].includes(w.skill)
+  );
+  if (tech) {
+    tech.availability = 'Assigned';
+    tech.assignedTaskId = incident.incidentId;
+    tech.assignedMachineId = faultedMachine.id;
+    reassignedWorkers.push({ employeeId: tech.employeeId, fullName: tech.fullName, targetMachine: faultedMachine.id, role: 'Diagnostic Inspection' });
+  }
+
+  // Update linked order if present
+  if (backupMachine && faultedMachine.assignedOrderId) {
+    const ord = (state.orders || []).find((o) => o.orderId === faultedMachine.assignedOrderId);
+    if (ord) {
+      ord.machineId = backupMachine.id;
+      ord.sector = backupMachine.sector;
+    }
+  }
+
+  const fallbackHeadline = backupMachine
+    ? `AI Auto-Rerouted ${movedWorkload} units from ${faultedMachine.id} to ${backupMachine.id}`
+    : `AI Placed ${faultedMachine.id} on Maintenance Hold (No Free Backup Capacity)`;
+  const fallbackRationale = `Manager SLA expired without response on ${incident.incidentId} (${faultedMachine.id}: ${incident.problemType}). Reallocated ${reassignedWorkers.length} worker(s) and shifted ${movedWorkload} workload units to preserve continuity.`;
+  const fallbackWorkerNote = backupMachine
+    ? `Your assignment shifted to ${backupMachine.id} (${backupMachine.sector}) with ${movedWorkload} transferred workload units.`
+    : `${faultedMachine.id} is on Maintenance Hold; standby for supervisor instructions.`;
+
+  const aiNote = await generateAutonomousDecisionNote({
+    incident,
+    faultedMachine: { id: faultedMachine.id, sector: faultedMachine.sector, processType: faultedMachine.processType },
+    backupMachine: backupMachine ? { id: backupMachine.id, sector: backupMachine.sector, freeCapacityAfter: backupMachine.freeCapacityUnits } : null,
+    movedWorkload,
+    reassignedWorkers,
+    fallbackHeadline,
+    fallbackRationale,
+    fallbackWorkerNote,
+  });
+
+  const decision = {
+    decisionId: `AIDEC-${Date.now().toString().slice(-5)}`,
+    incidentId: incident.incidentId,
+    faultedMachineId: faultedMachine.id,
+    backupMachineId: backupMachine ? backupMachine.id : null,
+    movedWorkloadUnits: movedWorkload,
+    reassignedWorkers,
+    aiNote,
+    managerVerified: false,
+    managerOverride: null,
+    decidedAt: new Date().toISOString(),
+  };
+
+  incident.status = 'AI Auto-Managed (Pending Manager Verify)';
+  incident.aiDecision = decision;
+
+  // 4. Create Action Center record
+  state.actions.unshift({
+    actionId: `ACT-${Date.now().toString().slice(-5)}`,
+    riskId: `INC-${incident.incidentId}`,
+    orderId: faultedMachine.assignedOrderId || 'PLANT-FLEET',
+    description: `[AI AUTO-DECISION] ${aiNote.headline} — Verify/Override in Manager Queue`,
+    priority: incident.severity === 'Critical' ? 'Critical' : 'High',
+    owner: backupMachine ? `${backupMachine.id} Crew` : 'Maintenance Team',
+    createdAt: decision.decidedAt,
+    dueAt: new Date(Date.now() + 2 * 3600000).toISOString(),
+    status: 'Acknowledged',
+    notes: [aiNote.rationale],
+    history: [{ status: 'Acknowledged', actor: `FactoryGuard AI (${aiNote.provider})`, at: decision.decidedAt, note: aiNote.headline }],
+  });
+
+  // 5. Push Change Notifications to BOTH Manager Dashboard and affected Workers' Dashboards
+  state.managerNotifications.unshift({
+    id: `MNF-${Date.now().toString().slice(-5)}`,
+    type: 'AI_AUTO_DECISION',
+    severity: incident.severity,
+    incidentId: incident.incidentId,
+    decisionId: decision.decisionId,
+    title: `SLA Timeout — ${aiNote.headline}`,
+    message: `${aiNote.rationale} Click Verify or Override to confirm or adjust.`,
+    verified: false,
+    createdAt: decision.decidedAt,
+  });
+
+  reassignedWorkers.forEach((rw) => {
+    state.notifications.unshift({
+      notificationId: `NTF-${Date.now().toString().slice(-5)}-${rw.employeeId}`,
+      factoryCode: state.factoryCode,
+      targetEmployeeIds: [rw.employeeId],
+      title: `Assignment & Workload Updated (${rw.targetMachine})`,
+      message: `${aiNote.workerInstruction} Role: ${rw.role}. Decision Ref: ${decision.decisionId}.`,
+      source: 'AI_AUTO_DECISION',
+      createdAt: decision.decidedAt,
+    });
+  });
+
+  return decision;
+}
+
+async function checkExpiredIncidentSlas(state) {
+  const nowMs = Date.now();
+  const expired = (state.machineIncidents || []).filter(
+    (inc) => inc.status === 'Awaiting Manager' && Date.parse(inc.slaDeadlineAt) <= nowMs
+  );
+  const decisions = [];
+  for (const inc of expired) {
+    const dec = await executeAutonomousIncidentDecision(state, inc);
+    if (dec) decisions.push(dec);
+  }
+  return decisions;
+}
+
+async function rebalanceLiveDemand(state, { orderId, newDemandUnits, reason }) {
+  const demandItem = (state.liveDemand || []).find((d) => d.orderId === orderId);
+  if (!demandItem) return null;
+
+  const prevDemand = demandItem.currentDemandUnits;
+  const delta = newDemandUnits - prevDemand;
+  demandItem.currentDemandUnits = newDemandUnits;
+  demandItem.deltaPct = demandItem.baselineDemandUnits > 0
+    ? Math.round(((newDemandUnits - demandItem.baselineDemandUnits) / demandItem.baselineDemandUnits) * 1000) / 10
+    : 0;
+  demandItem.lastUpdatedAt = new Date().toISOString();
+  demandItem.history.push({ at: demandItem.lastUpdatedAt, units: newDemandUnits, reason: reason || 'Live market demand update' });
+
+  // Adjust workload & supply on primary + compatible healthy machines
+  const ord = (state.orders || []).find((o) => o.orderId === orderId);
+  const primaryMachine = ord ? (state.machines || []).find((m) => m.id === ord.machineId) : null;
+  const adjustedMachines = [];
+
+  if (primaryMachine) {
+    const nextSupplyReq = Math.max(10, Math.round(newDemandUnits * 1.15));
+    primaryMachine.supplyUnitsReq = nextSupplyReq;
+
+    if (delta > 0) {
+      const addable = Math.min(delta, primaryMachine.freeCapacityUnits || 0);
+      primaryMachine.workloadUnits = (primaryMachine.workloadUnits || 0) + addable;
+      primaryMachine.freeCapacityUnits = Math.max(0, (primaryMachine.freeCapacityUnits || 0) - addable);
+      adjustedMachines.push({ machineId: primaryMachine.id, addedWorkload: addable, totalWorkload: primaryMachine.workloadUnits });
+
+      let overflow = delta - addable;
+      if (overflow > 0) {
+        const helpers = (state.machines || []).filter(
+          (m) => m.id !== primaryMachine.id && m.operationalStatus === 'Online' && m.processType === primaryMachine.processType && (m.freeCapacityUnits || 0) > 0
+        );
+        for (const h of helpers) {
+          if (overflow <= 0) break;
+          const take = Math.min(overflow, h.freeCapacityUnits);
+          h.workloadUnits = (h.workloadUnits || 0) + take;
+          h.freeCapacityUnits -= take;
+          overflow -= take;
+          adjustedMachines.push({ machineId: h.id, addedWorkload: take, totalWorkload: h.workloadUnits });
+        }
+      }
+    } else if (delta < 0) {
+      const release = Math.min(Math.abs(delta), primaryMachine.workloadUnits || 0);
+      primaryMachine.workloadUnits -= release;
+      primaryMachine.freeCapacityUnits = Math.min(primaryMachine.capacityUnits || 100, (primaryMachine.freeCapacityUnits || 0) + release);
+      adjustedMachines.push({ machineId: primaryMachine.id, addedWorkload: -release, totalWorkload: primaryMachine.workloadUnits });
+    }
+  }
+
+  // Update matching telemetry record if present so risk & order completion reflect live demand!
+  const rec = [...(state.records || [])].reverse().find((r) => r.orderId === orderId);
+  if (rec) {
+    rec.outputPlan = newDemandUnits;
+    rec.matReq = Math.max(10, Math.round(newDemandUnits * 1.15));
+  }
+
+  const aiNote = await generateAutonomousDecisionNote({
+    orderId,
+    prevDemand,
+    newDemandUnits,
+    delta,
+    adjustedMachines,
+    fallbackHeadline: `Live Demand ${delta >= 0 ? 'Surge' : 'Adjustment'} on ${orderId}: ${prevDemand} → ${newDemandUnits} units`,
+    fallbackRationale: `Rebalanced workload across ${adjustedMachines.length} machine(s) and updated material supply target to ${Math.round(newDemandUnits * 1.15)} units.`,
+    fallbackWorkerNote: `Workload & supply targets updated for ${orderId} (${adjustedMachines.map((a) => `${a.machineId}: ${a.totalWorkload}u`).join(', ')}).`,
+  });
+
+  state.managerNotifications.unshift({
+    id: `MNF-${Date.now().toString().slice(-5)}`,
+    type: 'DEMAND_REBALANCE',
+    severity: Math.abs(delta) >= 30 ? 'High' : 'Medium',
+    orderId,
+    title: aiNote.headline,
+    message: aiNote.rationale,
+    verified: false,
+    createdAt: demandItem.lastUpdatedAt,
+  });
+
+  // Notify workers assigned to adjusted machines
+  const impactedEmpIds = new Set();
+  adjustedMachines.forEach((am) => {
+    const m = (state.machines || []).find((x) => x.id === am.machineId);
+    (m?.assignedMembers || []).forEach((id) => impactedEmpIds.add(id));
+  });
+  if (impactedEmpIds.size > 0) {
+    state.notifications.unshift({
+      notificationId: `NTF-${Date.now().toString().slice(-5)}`,
+      factoryCode: state.factoryCode,
+      targetEmployeeIds: [...impactedEmpIds],
+      title: `Workload & Supply Adjusted (${orderId})`,
+      message: aiNote.workerInstruction,
+      source: 'LIVE_DEMAND',
+      createdAt: demandItem.lastUpdatedAt,
+    });
+  }
+
+  return { demandItem, adjustedMachines, aiNote };
+}
+
+async function processTechnicianQueryUpdate(state, { query, submittedBy, employeeId, senderRole = 'worker', senderSector = null }) {
+  const existingMax = Math.max(
+    20,
+    ...(state.machines || []).map((m, idx) => Number(m.machineNumber || idx + 1))
+  );
+  const nextMachineNumber = existingMax + 1;
+
+  const analysis = await analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, senderRole, senderSector });
+  const now = new Date().toISOString();
+  const activeShift = state.activeShift || 'Day';
+  const addedMachines = [];
+  const updatedAssignments = [];
+
+  for (let i = 0; i < analysis.newMachinesCount; i++) {
+    const num = nextMachineNumber + i;
+    const machineId = `M-${num}`;
+    const newMachine = {
+      machineNumber: num,
+      id: machineId,
+      name: i === 0 ? analysis.newMachineName : `${analysis.newMachineName} (${num})`,
+      sector: analysis.sector,
+      processType: analysis.processType,
+      tooling: ['TOOL-A1', 'TOOL-B2'],
+      capacityUnits: analysis.capacityUnits || 100,
+      workloadUnits: 45,
+      freeCapacityUnits: Math.max(0, (analysis.capacityUnits || 100) - 45),
+      operationalStatus: 'Online',
+      criticality: 'High',
+      known: true,
+      assignedOrderId: analysis.targetOrderId || 'ORD-4082',
+      supplyUnitsAvail: 120,
+      supplyUnitsReq: 110,
+      assignedMembers: [],
+      addedByTechnician: employeeId || submittedBy,
+      addedAt: now,
+    };
+
+    // Assign any available worker on active shift, OR pull one worker from a multi-member machine, OR promote an off-shift reserve
+    let assignee = (state.workers || []).find(
+      (w) => w.shift === activeShift && w.availability === 'Available' && !w.assignedMachineId
+    );
+    if (!assignee) {
+      const donorMachine = (state.machines || []).find((m) => (m.assignedMembers || []).length >= 2);
+      if (donorMachine) {
+        const donorEmpId = donorMachine.assignedMembers[donorMachine.assignedMembers.length - 1];
+        assignee = (state.workers || []).find((w) => w.employeeId === donorEmpId);
+        if (assignee) {
+          donorMachine.assignedMembers = donorMachine.assignedMembers.filter((id) => id !== donorEmpId);
+        }
+      }
+    }
+    if (!assignee) {
+      assignee = (state.workers || []).find(
+        (w) => w.availability !== 'Unavailable' && !w.assignedMachineId
+      );
+    }
+    if (assignee) {
+      assignee.assignedMachineId = machineId;
+      assignee.sector = newMachine.sector;
+      assignee.availability = 'Assigned';
+      newMachine.assignedMembers.push(assignee.employeeId);
+      updatedAssignments.push({ employeeId: assignee.employeeId, fullName: assignee.fullName, machineId, machineNumber: num });
+    }
+
+    state.machines.push(newMachine);
+    addedMachines.push(newMachine);
+  }
+
+  // Handle percentage OR fixed-unit demand increase
+  let totalDemandAddedUnits = 0;
+  if ((analysis.demandIncreasePct || 0) > 0) {
+    const pctFactor = analysis.demandIncreasePct / 100;
+    for (const d of state.liveDemand || []) {
+      const addU = Math.max(5, Math.round((d.currentDemandUnits || 80) * pctFactor));
+      const nextU = (d.currentDemandUnits || 80) + addU;
+      totalDemandAddedUnits += addU;
+      await rebalanceLiveDemand(state, {
+        orderId: d.orderId,
+        newDemandUnits: nextU,
+        reason: `${senderRole === 'supervisor' ? 'Supervisor Chatbot' : 'Technician AI'} +${analysis.demandIncreasePct}% demand surge: ${query}`,
+      });
+    }
+  } else if ((analysis.demandIncreaseUnits || 0) > 0) {
+    const targetItem =
+      (state.liveDemand || []).find((d) => d.orderId === analysis.targetOrderId) ||
+      (state.liveDemand || [])[0];
+    if (targetItem) {
+      totalDemandAddedUnits = analysis.demandIncreaseUnits;
+      const nextUnits = (targetItem.currentDemandUnits || 100) + analysis.demandIncreaseUnits;
+      await rebalanceLiveDemand(state, {
+        orderId: targetItem.orderId,
+        newDemandUnits: nextUnits,
+        reason: `${senderRole === 'supervisor' ? 'Supervisor Chatbot' : 'Technician AI'} +${analysis.demandIncreaseUnits}u surge: ${query}`,
+      });
+    }
+  }
+
+  // Update Tata live demand rate telemetry
+  state.tataLiveDemand = await fetchTataLiveDemandRate(state);
+
+  // Reassign / allocate off-shift extra workers if machines increased OR demand increased
+  const offShiftNotifiedWorkers = [];
+  if (analysis.notifyOffShift || addedMachines.length > 0 || totalDemandAddedUnits > 0) {
+    const offShiftWorkers = (state.workers || []).filter(
+      (w) => w.shift !== activeShift && w.availability !== 'Unavailable'
+    );
+    const matchingOffShift = offShiftWorkers.filter((w) =>
+      analysis.requiredSkills.includes(w.skill)
+    );
+    const targets = matchingOffShift.length > 0 ? matchingOffShift : offShiftWorkers;
+
+    const targetIds = targets.map((w) => w.employeeId);
+    targets.forEach((w) => offShiftNotifiedWorkers.push({
+      employeeId: w.employeeId,
+      fullName: w.fullName,
+      shift: w.shift,
+      skill: w.skill,
+    }));
+
+    if (targetIds.length > 0) {
+      const targetMachineLabel = addedMachines.length
+        ? addedMachines.map((m) => `#${m.machineNumber} (${m.id})`).join(', ')
+        : analysis.targetOrderId;
+      const reqId = `WREQ-EXT-${Date.now().toString().slice(-5)}`;
+      if (!Array.isArray(state.workforceRequests)) state.workforceRequests = [];
+      state.workforceRequests.unshift({
+        requestId: reqId,
+        factoryCode: state.factoryCode,
+        sector: analysis.sector,
+        site: 'Extra Shift Callout (Off-Shift Workers)',
+        skill: analysis.requiredSkills[0] || 'CNC Operator',
+        count: Math.max(1, addedMachines.length + (totalDemandAddedUnits > 0 ? 1 : 0)),
+        shift: `Extra Shift -> ${activeShift}`,
+        urgency: 'Urgent — Extra Shift Required',
+        durationHours: 4,
+        reason: `AI Auto-Callout (${analysis.provider}): ${targetMachineLabel} expansion & demand update. Extra off-shift crew requested.`,
+        mode: 'broadcast',
+        eligibleEmployeeIds: targetIds,
+        responses: {},
+        status: 'Open',
+        isExtraShiftCallout: true,
+        createdBy: `${senderRole === 'supervisor' ? 'Supervisor Chatbot AI' : 'Technician AI Coordinator'} (${submittedBy})`,
+        createdAt: now,
+      });
+
+      targetIds.forEach((empId) => {
+        state.notifications.unshift({
+          notificationId: `NTF-EXT-${Date.now().toString().slice(-5)}-${empId}`,
+          factoryCode: state.factoryCode,
+          targetEmployeeIds: [empId],
+          title: `EXTRA SHIFT CALLOUT: ${targetMachineLabel}`,
+          message: `You are currently OFF-SHIFT (${offShiftNotifiedWorkers.find((x) => x.employeeId === empId)?.shift || 'Reserve'}). ${analysis.workerBrief} Accept in Staffing Requests if available.`,
+          source: senderRole === 'supervisor' ? 'SUPERVISOR_CHATBOT_ALERT' : 'TECHNICIAN_AI_OFFSHIFT_ALERT',
+          createdAt: now,
+        });
+      });
+    }
+  }
+
+  // Also ensure Manager Notification Stream gets updated automatically
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  const headlineParts = [];
+  if (addedMachines.length) {
+    headlineParts.push(`Added ${addedMachines.map((m) => `#${m.machineNumber} (${m.id})`).join(', ')}`);
+  }
+  if (analysis.demandIncreasePct > 0) {
+    headlineParts.push(`Demand +${analysis.demandIncreasePct}% (+${totalDemandAddedUnits}u)`);
+  } else if (totalDemandAddedUnits > 0) {
+    headlineParts.push(`Demand +${totalDemandAddedUnits}u`);
+  }
+  if (updatedAssignments.length > 0) {
+    headlineParts.push(`${updatedAssignments.length} Crew Reassigned`);
+  }
+  if (offShiftNotifiedWorkers.length > 0) {
+    headlineParts.push(`${offShiftNotifiedWorkers.length} Off-Shift Notified`);
+  }
+
+  state.managerNotifications.unshift({
+    id: `MNF-AI-${Date.now().toString().slice(-5)}`,
+    type: senderRole === 'supervisor' ? 'SUPERVISOR_CHATBOT_AI_UPDATE' : 'TECHNICIAN_AI_UPDATE',
+    severity: addedMachines.length || totalDemandAddedUnits >= 40 ? 'High' : 'Medium',
+    title: `${senderRole === 'supervisor' ? 'Supervisor AI Chatbot Sync' : 'Technician Query AI Sync'}: ${headlineParts.join(' • ') || 'Operational Update'}`,
+    message: `${submittedBy} (${senderRole}) wrote: "${query}". AI (${analysis.provider}) auto-updated Manager assignments & fleet: ${analysis.managerBrief}`,
+    verified: false,
+    createdAt: now,
+  });
+
+  if (!Array.isArray(state.technicianQueries)) state.technicianQueries = [];
+  const queryRecord = {
+    queryId: `${senderRole === 'supervisor' ? 'SCHAT' : 'TQ'}-${Date.now().toString().slice(-5)}`,
+    senderRole,
+    query,
+    submittedBy,
+    employeeId: employeeId || null,
+    submittedAt: now,
+    analysis,
+    addedMachines: addedMachines.map((m) => ({ machineNumber: m.machineNumber, id: m.id, name: m.name, sector: m.sector })),
+    updatedAssignments,
+    demandDeltaUnits: totalDemandAddedUnits,
+    demandDeltaPct: analysis.demandIncreasePct || 0,
+    offShiftWorkersNotified: offShiftNotifiedWorkers,
+  };
+  state.technicianQueries.unshift(queryRecord);
+
+  return queryRecord;
+}
+
+async function computeCsvFuturePredictions(state, { records, evaluation, csvFilename }) {
+  const rows = Array.isArray(records) && records.length ? records : (state.records || []);
+  const machines = state.machines || [];
+  const workers = state.workers || [];
+  const thresholds = state.thresholds || {};
+  const tataRate = state.tataLiveDemand?.surgePct || 15;
+  const growthMultiplier = Math.max(1.08, 1 + Math.min(0.45, Math.max(0.08, tataRate / 100)));
+
+  // 1. Future Demand Prediction per order
+  const orderMap = new Map();
+  for (const r of rows) {
+    if (!r.orderId) continue;
+    if (!orderMap.has(r.orderId)) orderMap.set(r.orderId, []);
+    orderMap.get(r.orderId).push(r);
+  }
+
+  const demandForecasts = [];
+  let currentTotalDemand = 0;
+  let futureDemandUnits = 0;
+  let totalSupplyIncreaseNeeded = 0;
+  let csvWorkerDeficitSum = 0;
+  const supplyNeeds = [];
+  const sectorStaffShortfalls = new Map();
+
+  for (const [orderId, list] of orderMap.entries()) {
+    const sorted = [...list].sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+    const latest = sorted[sorted.length - 1];
+    const currentPlan = latest.outputPlan || 100;
+    const actual = latest.outputActual ?? 0;
+    const defects = latest.defects ?? 0;
+    const scrapFactor = actual > 0 ? Math.min(0.2, defects / actual) : 0.03;
+    const projectedDemand = Math.round(currentPlan * (growthMultiplier + scrapFactor));
+    const deltaUnits = Math.max(0, projectedDemand - currentPlan);
+
+    currentTotalDemand += currentPlan;
+    futureDemandUnits += projectedDemand;
+
+    demandForecasts.push({
+      orderId,
+      machineId: latest.machine,
+      currentPlanUnits: currentPlan,
+      projectedFutureDemandUnits: projectedDemand,
+      deltaUnits,
+      growthPct: currentPlan > 0 ? Math.round((deltaUnits / currentPlan) * 1000) / 10 : 0,
+    });
+
+    // 2. Material Supply Increase Needed
+    const matAvail = latest.matAvail ?? 0;
+    const matReqFuture = Math.round(Math.max(latest.matReq || currentPlan, projectedDemand) * 1.15);
+    const extraSupplyNeeded = Math.max(0, matReqFuture - matAvail);
+    totalSupplyIncreaseNeeded += extraSupplyNeeded;
+    supplyNeeds.push({
+      orderId,
+      currentMaterialAvail: matAvail,
+      requiredForFutureDemand: matReqFuture,
+      extraSupplyNeededUnits: extraSupplyNeeded,
+      urgency: extraSupplyNeeded > 60 ? 'Critical' : extraSupplyNeeded > 20 ? 'High' : 'Moderate',
+    });
+
+    // 3. Workers Needed per order/CSV row
+    if (latest.workersReq !== null && latest.workersAvail !== null && latest.workersReq > latest.workersAvail) {
+      const gap = latest.workersReq - latest.workersAvail;
+      csvWorkerDeficitSum += gap;
+      const mObj = machines.find((m) => m.id === latest.machine);
+      const sec = mObj?.sector || 'Sector A — Fabrication';
+      sectorStaffShortfalls.set(sec, (sectorStaffShortfalls.get(sec) || 0) + gap);
+    }
+  }
+
+  const extraDemandWorkers = Math.ceil(Math.max(0, futureDemandUnits - currentTotalDemand) / 90);
+  const unassignedMachines = machines.filter((m) => !(m.assignedMembers || []).length).length;
+  const totalExtraWorkersNeeded = Math.max(csvWorkerDeficitSum + unassignedMachines, csvWorkerDeficitSum + extraDemandWorkers);
+  const activeShift = state.activeShift || 'Day';
+  const offShiftReserveWorkers = workers.filter(
+    (w) => w.shift !== activeShift && w.availability !== 'Unavailable'
+  );
+
+  // 4. Systems / Machines Likely to Fail
+  const machineReadings = new Map();
+  for (const r of rows) {
+    if (!r.machine) continue;
+    if (!machineReadings.has(r.machine)) machineReadings.set(r.machine, []);
+    machineReadings.get(r.machine).push(r);
+  }
+
+  const atRiskMachines = [];
+  for (const m of machines) {
+    const hist = (machineReadings.get(m.id) || []).sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+    const latest = hist[hist.length - 1] || null;
+    const earliest = hist[0] || null;
+    const evidences = [];
+    let riskPoints = 0;
+
+    if (m.operationalStatus === 'Maintenance Hold' || m.operationalStatus === 'Warning') {
+      riskPoints += 42;
+      evidences.push(`Machine status is ${m.operationalStatus}`);
+    }
+    if (latest && latest.tempC !== null) {
+      if (latest.tempC >= (thresholds.tempCriticalC || 88)) {
+        riskPoints += 35;
+        evidences.push(`Critical temperature ${latest.tempC}°C >= ${thresholds.tempCriticalC || 88}°C`);
+      } else if (latest.tempC >= (thresholds.tempWarningC || 78)) {
+        riskPoints += 22;
+        evidences.push(`Elevated temperature ${latest.tempC}°C >= ${thresholds.tempWarningC || 78}°C`);
+      }
+      if (earliest && hist.length >= 2 && latest.tempC - (earliest.tempC ?? latest.tempC) >= 3) {
+        riskPoints += 12;
+        evidences.push(`Rising temp trend (+${Math.round((latest.tempC - earliest.tempC) * 10) / 10}°C across CSV)`);
+      }
+    }
+    if (latest && latest.vibMmS !== null) {
+      if (latest.vibMmS >= (thresholds.vibCriticalMmS || 4.5)) {
+        riskPoints += 35;
+        evidences.push(`Critical vibration ${latest.vibMmS} mm/s >= ${thresholds.vibCriticalMmS || 4.5} mm/s`);
+      } else if (latest.vibMmS >= (thresholds.vibWarningMmS || 3.2)) {
+        riskPoints += 20;
+        evidences.push(`Elevated vibration ${latest.vibMmS} mm/s >= ${thresholds.vibWarningMmS || 3.2} mm/s`);
+      }
+    }
+    const utilPct = m.capacityUnits > 0 ? Math.round((m.workloadUnits / m.capacityUnits) * 100) : 0;
+    if (utilPct >= 80) {
+      riskPoints += 15;
+      evidences.push(`High load utilization (${utilPct}%) increases stress under surge`);
+    }
+
+    if (riskPoints >= 20 || (evaluation?.machineAssessments || []).some((ma) => ma.machineId === m.id && ['Critical', 'High'].includes(ma.status))) {
+      const score = Math.min(99, Math.max(25, riskPoints));
+      atRiskMachines.push({
+        machineNumber: m.machineNumber || null,
+        machineId: m.id,
+        machineName: m.name,
+        sector: m.sector,
+        failureRiskScore: score,
+        riskTier: score >= 75 ? 'Critical' : score >= 50 ? 'High' : 'Elevated',
+        evidences,
+        recommendedCheck: score >= 75 ? 'Immediate bearing, thermal cooling & load transfer inspection' : 'Schedule preventive inspection before next demand ramp',
+      });
+    }
+  }
+  atRiskMachines.sort((a, b) => b.failureRiskScore - a.failureRiskScore);
+
+  const demandGrowthPct =
+    currentTotalDemand > 0 ? Math.round(((futureDemandUnits - currentTotalDemand) / currentTotalDemand) * 1000) / 10 : 0;
+
+  const metrics = {
+    csvFilename: csvFilename || state.uploadedDatasetMeta?.filename || 'active_dataset.csv',
+    analyzedRowsCount: rows.length,
+    currentTotalDemand,
+    futureDemandUnits,
+    demandGrowthPct,
+    totalSupplyIncreaseNeeded,
+    shortfallOrdersCount: supplyNeeds.filter((s) => s.extraSupplyNeededUnits > 0).length,
+    totalExtraWorkersNeeded,
+    csvWorkerDeficitSum,
+    offShiftReserveAvailable: offShiftReserveWorkers.length,
+    demandForecasts,
+    supplyNeeds: supplyNeeds.sort((a, b) => b.extraSupplyNeededUnits - a.extraSupplyNeededUnits),
+    sectorStaffBreakdown: [...sectorStaffShortfalls.entries()].map(([sector, needed]) => ({ sector, needed })),
+    offShiftWorkersList: offShiftReserveWorkers.map((w) => ({
+      employeeId: w.employeeId,
+      fullName: w.fullName,
+      skill: w.skill,
+      shift: w.shift,
+    })),
+    atRiskMachines,
+  };
+
+  const aiSummary = await generatePredictionDashboardSummary({
+    metrics,
+    rowsSample: rows,
+    machinesCount: machines.length,
+  });
+
+  const report = {
+    generatedAt: new Date().toISOString(),
+    disclaimer: 'Quantitative trend projection from uploaded CSV + live telemetry + AI narrative synthesis (not a certified physical reliability guarantee).',
+    ...metrics,
+    aiSummary,
+  };
+  state.latestPredictionReport = report;
+  return report;
+}
+
+module.exports = {
+  executeAutonomousIncidentDecision,
+  checkExpiredIncidentSlas,
+  rebalanceLiveDemand,
+  processTechnicianQueryUpdate,
+  computeCsvFuturePredictions,
+};

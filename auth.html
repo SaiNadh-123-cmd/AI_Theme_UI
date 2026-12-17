@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Inventory Management // FactoryGuard AI — Sign In</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100%;
+      font-family: 'Inter', system-ui, sans-serif;
+      color: #f1f5f9;
+      background: radial-gradient(circle at 20% 20%, #0d1f3c 0%, #071022 45%, #050b18 100%);
+      overflow-x: hidden;
+    }
+
+    #auth-bg-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 0;
+      pointer-events: none;
+      display: block;
+    }
+
+    .fintech-ticker-bar {
+      background: rgba(5, 11, 24, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    @keyframes tickerScroll {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    .ticker-track {
+      display: flex;
+      width: max-content;
+      animation: tickerScroll 36s linear infinite;
+    }
+    .ticker-track:hover { animation-play-state: paused; }
+
+    .auth-lang-pill {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      box-shadow: 0 8px 24px -8px rgba(2, 6, 23, 0.8);
+    }
+
+    .showcase-logo-card {
+      background: rgba(255, 255, 255, 0.97);
+      box-shadow: 0 20px 44px -14px rgba(0, 124, 195, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.28);
+      transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.45s ease;
+    }
+    .showcase-logo-card:hover {
+      transform: perspective(600px) rotateX(6deg) rotateY(-8deg) translateY(-2px);
+      box-shadow: 0 24px 52px -12px rgba(6, 182, 212, 0.55);
+    }
+
+    .hud-card {
+      background: rgba(15, 23, 42, 0.56);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 14px 32px -14px rgba(2, 6, 23, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      animation: hudFloat 6.5s ease-in-out infinite;
+    }
+    .hud-delay-1 { animation-delay: 0s; }
+    .hud-delay-2 { animation-delay: 1.5s; }
+    .hud-delay-3 { animation-delay: 3s; }
+    @keyframes hudFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-5px); }
+    }
+
+    .auth-glass-card {
+      position: relative;
+      overflow: hidden;
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 56px -16px rgba(2, 6, 23, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    }
+
+    @keyframes accentShimmer {
+      0% { background-position: 0% 50%; }
+      100% { background-position: 200% 50%; }
+    }
+    .auth-top-bar {
+      position: absolute;
+      top: 0; left: 0; right: 0; height: 3px;
+      background: linear-gradient(90deg, #007cc3, #06b6d4, #10b981, #007cc3);
+      background-size: 200% 100%;
+      animation: accentShimmer 4.2s linear infinite;
+    }
+
+    .auth-input {
+      background: rgba(2, 6, 23, 0.65);
+      border: 1px solid rgba(51, 65, 85, 0.85);
+      color: #ffffff;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .auth-input::placeholder { color: #64748b; }
+    .auth-input:focus {
+      outline: none;
+      border-color: #007cc3;
+      box-shadow: 0 0 0 3px rgba(0, 124, 195, 0.24);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ticker-track, .hud-card, .auth-top-bar { animation: none !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-center relative overflow-x-hidden selection:bg-sky-500/30 selection:text-white">
+
+  <canvas id="auth-bg-canvas" aria-hidden="true"></canvas>
+
+  <!-- Top Telemetry Ticker Bar -->
+  <div class="fintech-ticker-bar fixed top-0 left-0 right-0 h-9 z-20 flex items-center overflow-hidden select-none">
+    <div class="ticker-track whitespace-nowrap items-center font-mono text-[11px] tracking-[0.12em] uppercase text-slate-300 gap-7 pr-7">
+      <span>TCS INVENTORY: <strong class="text-sky-400 font-semibold">FACTORYGUARD AI</strong></span>
+      <span>•</span>
+      <span>RISK ENGINE: <strong class="text-emerald-400 font-semibold">5 CATEGORIES ACTIVE</strong></span>
+      <span>•</span>
+      <span>TRIAGE FORMULA: <strong class="text-sky-400 font-semibold">35 / 25 / 25 / 15</strong></span>
+      <span>•</span>
+      <span>WORKFORCE MATCHING: <strong class="text-white font-semibold">SKILL-VERIFIED</strong></span>
+      <span>•</span>
+      <span>ESCALATION SLA: <strong class="text-emerald-400 font-semibold">TRACKED</strong></span>
+      <span>•</span>
+      <span>PLANT TELEMETRY: <strong class="text-sky-400 font-semibold">M-01..M-201</strong></span>
+      <span>•</span>
+      <!-- Duplicate for seamless loop -->
+      <span>TCS INVENTORY: <strong class="text-sky-400 font-semibold">FACTORYGUARD AI</strong></span>
+      <span>•</span>
+      <span>RISK ENGINE: <strong class="text-emerald-400 font-semibold">5 CATEGORIES ACTIVE</strong></span>
+      <span>•</span>
+      <span>TRIAGE FORMULA: <strong class="text-sky-400 font-semibold">35 / 25 / 25 / 15</strong></span>
+      <span>•</span>
+      <span>WORKFORCE MATCHING: <strong class="text-white font-semibold">SKILL-VERIFIED</strong></span>
+      <span>•</span>
+      <span>ESCALATION SLA: <strong class="text-emerald-400 font-semibold">TRACKED</strong></span>
+      <span>•</span>
+      <span>PLANT TELEMETRY: <strong class="text-sky-400 font-semibold">M-01..M-201</strong></span>
+      <span>•</span>
+    </div>
+  </div>
+
+  <!-- Top-Right Language Selector -->
+  <div class="fixed top-11 right-4 sm:right-6 z-30">
+    <div class="auth-lang-pill inline-flex items-center gap-2 px-3 py-1.5 rounded-xl">
+      <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
+      </svg>
+      <select id="languageSelector" onchange="applyLanguage(this.value)" aria-label="Language" class="bg-transparent text-xs font-medium text-slate-100 focus:outline-none cursor-pointer">
+        <option value="en" class="bg-slate-900 text-white">English</option>
+        <option value="hi" class="bg-slate-900 text-white">हिन्दी (Hindi)</option>
+        <option value="te" class="bg-slate-900 text-white">తెలుగు (Telugu)</option>
+        <option value="ta" class="bg-slate-900 text-white">தமிழ் (Tamil)</option>
+      </select>
+    </div>
+  </div>
+
+  <main class="relative z-10 w-full max-w-6xl mx-auto pt-16 pb-8 px-4 sm:px-6 lg:px-8">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+
+      <!-- Left Column (lg:col-span-7): AI Inventory Management Showcase & 3 Floating HUD Cards -->
+      <section class="hidden lg:flex lg:col-span-7 flex-col space-y-7">
+        <div class="flex items-start gap-5">
+          <!-- 96x96 White Card with Theme Logo -->
+          <div class="showcase-logo-card w-24 h-24 shrink-0 rounded-2xl flex items-center justify-center p-1.5 overflow-hidden">
+            <img src="Theme_logo.png" alt="AI Inventory Management Logo" class="w-full h-full object-contain" />
+          </div>
+
+          <div class="space-y-3">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/80 border border-slate-700/70">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span class="text-xs font-medium text-slate-200">Powered by AI Inventory Management • FactoryGuard AI</span>
+            </div>
+
+            <h2 class="text-3xl xl:text-4xl font-extrabold tracking-tight leading-[1.12] text-white">
+              Production Disruption<br />
+              <span class="text-[#38bdf8]">Early Warning &amp; Control</span>
+            </h2>
+          </div>
+        </div>
+
+        <p class="text-sm text-slate-300 leading-relaxed max-w-xl">
+          Detect machine thermal/vibration anomalies, material shortfalls, and staffing gaps early. Prioritize linked production risks, execute feasible recovery plans, and coordinate plant managers, supervisors, and skilled workers in real time.
+        </p>
+
+        <!-- 3 Floating Mini HUD Cards -->
+        <div class="grid grid-cols-3 gap-4 pt-2">
+          <div class="hud-card hud-delay-1 rounded-2xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono text-[10px] tracking-[0.12em] uppercase text-slate-300 font-semibold">EARLY DETECTION</span>
+              <span class="font-mono text-[10px] text-emerald-400 font-semibold">5 RISKS</span>
+            </div>
+            <svg viewBox="0 0 120 34" class="w-full h-8 overflow-visible" aria-hidden="true">
+              <defs>
+                <linearGradient id="fgSparkGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#10b981" stop-opacity="0.35" />
+                  <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <path d="M0 28 C 22 25, 36 19, 52 21 C 70 23, 86 11, 102 12 L 116 5 L 116 34 L 0 34 Z" fill="url(#fgSparkGrad)" />
+              <path d="M0 28 C 22 25, 36 19, 52 21 C 70 23, 86 11, 102 12 L 116 5" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" />
+              <circle cx="116" cy="5" r="3" fill="#34d399" />
+            </svg>
+            <div class="text-[11px] text-slate-400 leading-snug">Machine, Material, Quality, Workforce &amp; Delivery triage</div>
+          </div>
+
+          <div class="hud-card hud-delay-2 rounded-2xl p-4 flex flex-col justify-between space-y-2">
+            <div class="flex items-center justify-between gap-1">
+              <span class="font-mono text-[10px] tracking-[0.12em] uppercase text-slate-300 font-semibold">RECOVERY ENGINE</span>
+              <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25">VERIFIED</span>
+            </div>
+            <div class="text-[11px] text-slate-400 leading-snug">Feasible machine routing &amp; skill-matched staffing</div>
+            <div class="font-mono text-[10px] text-[#38bdf8] font-semibold">Zero Double-Booking</div>
+          </div>
+
+          <div class="hud-card hud-delay-3 rounded-2xl p-4 flex flex-col justify-between space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono text-[10px] tracking-[0.12em] uppercase text-slate-300 font-semibold">PLANT SECURITY</span>
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            </div>
+            <div class="text-[11px] text-slate-400 leading-snug">Factory-isolated RBAC &amp; persistent escalation audit</div>
+            <div class="font-mono text-[10px] text-emerald-400 font-semibold">Scrypt • Isolated DB</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column (lg:col-span-5): Frosted Auth Card -->
+      <section class="lg:col-span-5 w-full max-w-md mx-auto">
+        <div class="auth-glass-card rounded-2xl p-6 sm:p-7">
+          <div class="auth-top-bar" aria-hidden="true"></div>
+
+          <!-- Compact Mobile Theme Logo Header -->
+          <div class="lg:hidden flex items-center gap-3 mb-4 pb-3 border-b border-slate-700/60">
+            <div class="showcase-logo-card w-14 h-14 rounded-xl flex items-center justify-center p-1 shrink-0 overflow-hidden">
+              <img src="Theme_logo.png" alt="AI Inventory Management Logo" class="w-full h-full object-contain" />
+            </div>
+            <div>
+              <div class="text-sm font-bold text-white">AI Inventory Management</div>
+              <div class="text-xs text-[#38bdf8]">FactoryGuard AI Platform</div>
+            </div>
+          </div>
+
+          <!-- Header -->
+          <div class="space-y-1 mb-4">
+            <div class="flex items-center gap-2 text-[11px] tracking-widest uppercase font-semibold text-sky-400">
+              <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
+              <span>AI INVENTORY // FACTORYGUARD AI</span>
+            </div>
+            <h1 id="auth-heading" class="text-2xl font-bold tracking-tight text-white">Welcome back</h1>
+            <p id="auth-subtitle" class="text-xs sm:text-sm text-slate-400">Sign in to access your plant operations control plane</p>
+          </div>
+
+          <!-- Role Switcher Tabs (Worker / Supervisor / Manager) -->
+          <div class="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-950/75 border border-slate-700/70 mb-4" role="tablist" aria-label="Account Role">
+            <button type="button" id="role-tab-worker" onclick="setRole('worker')" class="py-1.5 rounded-lg text-xs font-semibold transition-all text-white bg-[#007CC3]">Worker</button>
+            <button type="button" id="role-tab-supervisor" onclick="setRole('supervisor')" class="py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-white">Supervisor</button>
+            <button type="button" id="role-tab-manager" onclick="setRole('manager')" class="py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-white">Manager</button>
+          </div>
+
+          <!-- Inline Alert Banner -->
+          <div id="auth-alert" class="hidden mb-4 px-3.5 py-2.5 rounded-xl text-xs font-medium border" role="alert"></div>
+
+          <!-- SIGN IN FORM -->
+          <form id="signinForm" class="space-y-3.5" onsubmit="handleSigninSubmit(event)">
+            <!-- Worker Sign In: Employee ID + Password ONLY -->
+            <div id="signin-worker-fields" class="space-y-3.5">
+              <div class="space-y-1">
+                <label for="signin-emp-id" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Employee ID</label>
+                <input id="signin-emp-id" type="text" autocomplete="username" placeholder="e.g. EMP-101" class="auth-input w-full rounded-xl px-4 py-2.5 text-sm uppercase" />
+              </div>
+            </div>
+
+            <!-- Supervisor / Manager Sign In: Factory Code + Email/ID -->
+            <div id="signin-staff-fields" class="hidden space-y-3.5">
+              <div class="space-y-1">
+                <label for="signin-factory-code" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Factory Code</label>
+                <input id="signin-factory-code" type="text" inputmode="numeric" placeholder="Enter authorized Factory Code" class="auth-input w-full rounded-xl px-4 py-2.5 text-sm font-mono" />
+              </div>
+              <div class="space-y-1">
+                <label id="lbl-signin-identifier" for="signin-identifier" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Email Address</label>
+                <input id="signin-identifier" type="text" autocomplete="email" placeholder="manager@tcs-plant.in" class="auth-input w-full rounded-xl px-4 py-2.5 text-sm" />
+              </div>
+            </div>
+
+            <!-- Shared Password Field with Toggle -->
+            <div class="space-y-1">
+              <label for="signin-password" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Password</label>
+              <div class="relative">
+                <input id="signin-password" type="password" required autocomplete="current-password" placeholder="Enter your password" class="auth-input w-full rounded-xl px-4 py-2.5 pr-11 text-sm" />
+                <button type="button" onclick="toggleSecret('signin-password', this)" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors" aria-label="Toggle password visibility">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <button id="signinSubmitBtn" type="submit" class="w-full mt-1 py-3 px-4 rounded-xl bg-gradient-to-r from-[#007CC3] to-cyan-500 hover:from-[#008be0] hover:to-cyan-400 text-sm font-semibold text-white shadow-lg shadow-[#007CC3]/30 transition-all flex items-center justify-center gap-2 disabled:opacity-60">
+              <span id="signin-btn-text">Sign In</span>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </button>
+
+            <!-- RBAC Roles Summary Box -->
+            <div class="mt-4 p-3.5 rounded-xl bg-slate-950/55 border border-slate-700/60 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-[10px] tracking-wider uppercase text-slate-300 font-semibold">FACTORYGUARD RBAC ACCESS</span>
+                <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25 font-semibold">ISOLATED</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2 text-[11px] leading-snug text-slate-400">
+                <div><span class="text-[#38bdf8] font-semibold">Worker:</span> Employee ID &amp; tasks</div>
+                <div><span class="text-amber-300 font-semibold">Supervisor:</span> Sector alerts &amp; crew</div>
+                <div><span class="text-emerald-400 font-semibold">Manager:</span> Full plant &amp; impact</div>
+              </div>
+            </div>
+
+            <p class="pt-1 text-center text-sm text-slate-400">
+              <span id="signin-footer-prompt">Don&apos;t have an account?</span>
+              <button id="to-signup-btn" type="button" onclick="setAuthMode('signup')" class="font-semibold text-[#38bdf8] hover:text-sky-300 hover:underline ml-1">Create one</button>
+            </p>
+          </form>
+
+          <!-- SIGN UP FORM -->
+          <form id="signupForm" class="hidden space-y-3" onsubmit="handleSignupSubmit(event)">
+            <!-- Worker Sign Up: Employee ID + Factory Code + Password -->
+            <div id="signup-worker-fields" class="space-y-3">
+              <div class="space-y-1">
+                <label for="signup-worker-empid" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Employee ID</label>
+                <input id="signup-worker-empid" type="text" placeholder="e.g. EMP-109" class="auth-input w-full rounded-xl px-4 py-2 text-sm uppercase" />
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div class="space-y-1">
+                  <label for="signup-worker-skill" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Primary Skill</label>
+                  <select id="signup-worker-skill" class="auth-input w-full rounded-xl px-3 py-2 text-xs">
+                    <option value="Fabricator">Fabricator</option>
+                    <option value="Electrician">Electrician</option>
+                    <option value="CNC Operator">CNC Operator</option>
+                    <option value="QA Inspector">QA Inspector</option>
+                    <option value="Site Supervisor">Site Supervisor</option>
+                  </select>
+                </div>
+                <div class="space-y-1">
+                  <label for="signup-worker-shift" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Shift</label>
+                  <select id="signup-worker-shift" class="auth-input w-full rounded-xl px-3 py-2 text-xs">
+                    <option value="Day">Day (06:00–14:00)</option>
+                    <option value="Night">Night (14:00–22:00)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Supervisor Sign Up Fields -->
+            <div id="signup-supervisor-fields" class="hidden space-y-3">
+              <div class="space-y-1">
+                <label for="signup-sup-id" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Supervisor ID or Email</label>
+                <input id="signup-sup-id" type="text" placeholder="SUP-204 or sup@tcs-plant.in" class="auth-input w-full rounded-xl px-4 py-2 text-sm" />
+              </div>
+              <div class="space-y-1">
+                <label for="signup-sup-sector" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Assigned Sector</label>
+                <select id="signup-sup-sector" class="auth-input w-full rounded-xl px-3 py-2 text-sm">
+                  <option value="Sector A — Fabrication">Sector A — Fabrication</option>
+                  <option value="Sector B — Precision CNC">Sector B — Precision CNC</option>
+                  <option value="Sector C — Assembly & QA">Sector C — Assembly &amp; QA</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Manager Sign Up Fields: Email + 8-Digit Masked Manager Code with View Toggle -->
+            <div id="signup-manager-fields" class="hidden space-y-3">
+              <div class="space-y-1">
+                <label for="signup-mgr-email" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Manager Email</label>
+                <input id="signup-mgr-email" type="email" autocomplete="email" placeholder="manager@tcs-plant.in" class="auth-input w-full rounded-xl px-4 py-2 text-sm" />
+              </div>
+
+              <div class="space-y-1">
+                <label for="signup-mgr-code" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">8-Digit Manager Code</label>
+                <div class="relative">
+                  <input
+                    id="signup-mgr-code"
+                    type="password"
+                    inputmode="numeric"
+                    maxlength="8"
+                    pattern="\d{8}"
+                    autocomplete="off"
+                    placeholder="Enter 8-digit manager code"
+                    class="auth-input w-full rounded-xl px-4 py-2 pr-11 text-sm font-mono tracking-widest"
+                  />
+                  <button type="button" id="toggle-mgr-code-btn" onclick="toggleSecret('signup-mgr-code', this)" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors" aria-label="Toggle 8-digit manager code visibility">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Shared Factory Code (Required for Worker, Supervisor & Manager Sign Up) -->
+            <div class="space-y-1">
+              <label for="signup-factory-code" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Factory Code</label>
+              <input id="signup-factory-code" type="text" required inputmode="numeric" placeholder="Enter Plant Factory Code" class="auth-input w-full rounded-xl px-4 py-2 text-sm font-mono" />
+            </div>
+
+            <!-- Shared Password Field with Toggle -->
+            <div class="space-y-1">
+              <label for="signup-password" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Password</label>
+              <div class="relative">
+                <input id="signup-password" type="password" required minlength="6" autocomplete="new-password" placeholder="Create password (min 6 chars)" class="auth-input w-full rounded-xl px-4 py-2 pr-11 text-sm" />
+                <button type="button" onclick="toggleSecret('signup-password', this)" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors" aria-label="Toggle password visibility">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <button id="signupSubmitBtn" type="submit" class="w-full mt-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#007CC3] to-cyan-500 hover:from-[#008be0] hover:to-cyan-400 text-sm font-semibold text-white shadow-lg shadow-[#007CC3]/30 transition-all flex items-center justify-center gap-2 disabled:opacity-60">
+              <span id="signup-btn-text">Create Account</span>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </button>
+
+            <p class="pt-1 text-center text-sm text-slate-400">
+              <span id="signup-footer-prompt">Already have an account?</span>
+              <button id="to-signin-btn" type="button" onclick="setAuthMode('signin')" class="font-semibold text-[#38bdf8] hover:text-sky-300 hover:underline ml-1">Sign in instead</button>
+            </p>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const I18N = {
+      en: {
+        signinTitle: 'Welcome back',
+        signinSub: 'Sign in to access your AI Inventory Management operations plane',
+        signinBtn: 'Sign In',
+        signupTitle: 'Create an account',
+        signupSub: 'Register authorized plant credentials for FactoryGuard AI',
+        signupBtn: 'Create Account',
+        noAccount: "Don't have an account?",
+        createOne: 'Create one',
+        hasAccount: 'Already have an account?',
+        signInInstead: 'Sign in instead',
+      },
+      hi: {
+        signinTitle: 'वापसी पर स्वागत है',
+        signinSub: 'AI इन्वेंट्री प्लांट संचालन के लिए साइन इन करें',
+        signinBtn: 'साइन इन करें',
+        signupTitle: 'खाता बनाएं',
+        signupSub: 'FactoryGuard AI के लिए अधिकृत प्लांट खाता पंजीकृत करें',
+        signupBtn: 'खाता बनाएं',
+        noAccount: 'खाता नहीं है?',
+        createOne: 'नया बनाएं',
+        hasAccount: 'पहले से खाता है?',
+        signInInstead: 'साइन इन करें',
+      },
+      te: {
+        signinTitle: 'తిరిగి స్వాగతం',
+        signinSub: 'AI ఇన్వెంటరీ ప్లాంట్ కార్యకలాపాల కోసం సైన్ ఇన్ చేయండి',
+        signinBtn: 'సైన్ ఇన్',
+        signupTitle: 'ఖాతా సృష్టించండి',
+        signupSub: 'FactoryGuard AI కోసం అధీకృత ప్లాంట్ ఖాతా నమోదు చేయండి',
+        signupBtn: 'ఖాతా సృష్టించండి',
+        noAccount: 'ఖాతా లేదా?',
+        createOne: 'కొత్తది సృష్టించండి',
+        hasAccount: 'ఇప్పటికే ఖాతా ఉందా?',
+        signInInstead: 'సైన్ ఇన్ చేయండి',
+      },
+      ta: {
+        signinTitle: 'மீண்டும் வருக',
+        signinSub: 'AI இன்வென்டரி ஆலை செயல்பாடுகளுக்கு உள்நுழையவும்',
+        signinBtn: 'உள்நுழைய',
+        signupTitle: 'கணக்கை உருவாக்கவும்',
+        signupSub: 'FactoryGuard AI-க்கு அங்கீகரிக்கப்பட்ட ஆலை கணக்கை பதிவு செய்யவும்',
+        signupBtn: 'கணக்கை உருவாக்கவும்',
+        noAccount: 'கணக்கு இல்லையா?',
+        createOne: 'புதியது உருவாக்கவும்',
+        hasAccount: 'ஏற்கனவே கணக்கு உள்ளதா?',
+        signInInstead: 'உள்நுழையவும்',
+      },
+    };
+
+    let currentMode = 'signin';
+    let currentRole = 'worker';
+    let currentLang = 'en';
+
+    function resolveInitialMode() {
+      const params = new URLSearchParams(window.location.search);
+      if (window.location.pathname.endsWith('/signup') || params.get('mode') === 'signup') return 'signup';
+      return 'signin';
+    }
+
+    function applyLanguage(lang) {
+      currentLang = I18N[lang] ? lang : 'en';
+      const t = I18N[currentLang];
+      document.getElementById('signin-btn-text').textContent = t.signinBtn;
+      document.getElementById('signup-btn-text').textContent = t.signupBtn;
+      document.getElementById('signin-footer-prompt').textContent = t.noAccount;
+      document.getElementById('to-signup-btn').textContent = t.createOne;
+      document.getElementById('signup-footer-prompt').textContent = t.hasAccount;
+      document.getElementById('to-signin-btn').textContent = t.signInInstead;
+      updateModeText();
+    }
+
+    function updateModeText() {
+      const t = I18N[currentLang] || I18N.en;
+      const heading = document.getElementById('auth-heading');
+      const subtitle = document.getElementById('auth-subtitle');
+      if (currentMode === 'signup') {
+        heading.textContent = t.signupTitle;
+        subtitle.textContent = t.signupSub;
+        document.title = 'AI Inventory Management // FactoryGuard AI — Create Account';
+      } else {
+        heading.textContent = t.signinTitle;
+        subtitle.textContent = t.signinSub;
+        document.title = 'AI Inventory Management // FactoryGuard AI — Sign In';
+      }
+    }
+
+    function setRole(role) {
+      currentRole = ['worker', 'supervisor', 'manager'].includes(role) ? role : 'worker';
+      clearAlert();
+
+      ['worker', 'supervisor', 'manager'].forEach((r) => {
+        const tab = document.getElementById(`role-tab-${r}`);
+        if (!tab) return;
+        tab.className =
+          r === currentRole
+            ? 'py-1.5 rounded-lg text-xs font-semibold transition-all text-white bg-[#007CC3]'
+            : 'py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-white';
+      });
+
+      // Sign In field toggles
+      const inWorker = document.getElementById('signin-worker-fields');
+      const inStaff = document.getElementById('signin-staff-fields');
+      const empIn = document.getElementById('signin-emp-id');
+      const facIn = document.getElementById('signin-factory-code');
+      const idIn = document.getElementById('signin-identifier');
+      const idLbl = document.getElementById('lbl-signin-identifier');
+
+      if (currentRole === 'worker') {
+        inWorker.classList.remove('hidden');
+        inStaff.classList.add('hidden');
+        empIn.required = true;
+        facIn.required = false;
+        idIn.required = false;
+      } else {
+        inWorker.classList.add('hidden');
+        inStaff.classList.remove('hidden');
+        empIn.required = false;
+        facIn.required = true;
+        idIn.required = true;
+        idLbl.textContent = currentRole === 'manager' ? 'Manager Email' : 'Supervisor ID or Email';
+        idIn.placeholder = currentRole === 'manager' ? 'manager@tcs-plant.in' : 'SUP-201 or sup@tcs-plant.in';
+      }
+
+      // Sign Up field toggles
+      document.getElementById('signup-worker-fields').classList.toggle('hidden', currentRole !== 'worker');
+      document.getElementById('signup-supervisor-fields').classList.toggle('hidden', currentRole !== 'supervisor');
+      document.getElementById('signup-manager-fields').classList.toggle('hidden', currentRole !== 'manager');
+
+      document.getElementById('signup-worker-empid').required = currentRole === 'worker';
+      document.getElementById('signup-sup-id').required = currentRole === 'supervisor';
+      document.getElementById('signup-mgr-email').required = currentRole === 'manager';
+      document.getElementById('signup-mgr-code').required = currentRole === 'manager';
+    }
+
+    function setAuthMode(mode, pushUrl = true) {
+      currentMode = mode === 'signup' ? 'signup' : 'signin';
+      document.getElementById('signinForm').classList.toggle('hidden', currentMode === 'signup');
+      document.getElementById('signupForm').classList.toggle('hidden', currentMode !== 'signup');
+      clearAlert();
+      updateModeText();
+
+      if (pushUrl && window.location.protocol.startsWith('http')) {
+        const target = currentMode === 'signup' ? '/signup' : '/signin';
+        if (window.location.pathname !== target) history.pushState({ mode: currentMode }, '', target);
+      }
+    }
+
+    window.addEventListener('popstate', () => setAuthMode(resolveInitialMode(), false));
+
+    function toggleSecret(inputId, btn) {
+      const input = document.getElementById(inputId);
+      if (!input) return;
+      const reveal = input.type === 'password';
+      input.type = reveal ? 'text' : 'password';
+      btn.classList.toggle('text-sky-400', reveal);
+      btn.classList.toggle('text-slate-400', !reveal);
+    }
+
+    function showAlert(type, message) {
+      const box = document.getElementById('auth-alert');
+      if (!box) return;
+      box.classList.remove('hidden', 'bg-rose-500/15', 'border-rose-400/40', 'text-rose-200', 'bg-emerald-500/15', 'border-emerald-400/40', 'text-emerald-200');
+      if (type === 'success') {
+        box.classList.add('bg-emerald-500/15', 'border-emerald-400/40', 'text-emerald-200');
+      } else {
+        box.classList.add('bg-rose-500/15', 'border-rose-400/40', 'text-rose-200');
+      }
+      box.textContent = message;
+    }
+
+    function clearAlert() {
+      const box = document.getElementById('auth-alert');
+      if (box) box.classList.add('hidden');
+    }
+
+    async function handleSigninSubmit(e) {
+      e.preventDefault();
+      clearAlert();
+      const btn = document.getElementById('signinSubmitBtn');
+      const password = document.getElementById('signin-password').value;
+
+      const payload = { role: currentRole, password };
+      if (currentRole === 'worker') {
+        payload.employeeId = document.getElementById('signin-emp-id').value.trim();
+      } else {
+        payload.factoryCode = document.getElementById('signin-factory-code').value.trim();
+        payload.identifier = document.getElementById('signin-identifier').value.trim();
+        if (currentRole === 'manager') payload.email = payload.identifier;
+      }
+
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/auth/signin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showAlert('error', data.error || 'Sign in failed.');
+          return;
+        }
+        showAlert('success', `Authenticated as ${data.user.fullName} (${data.user.role}). Launching FactoryGuard AI...`);
+        setTimeout(() => { window.location.href = '/'; }, 450);
+      } catch (_) {
+        showAlert('error', 'Unable to reach FactoryGuard server.');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function handleSignupSubmit(e) {
+      e.preventDefault();
+      clearAlert();
+      const btn = document.getElementById('signupSubmitBtn');
+      const factoryCode = document.getElementById('signup-factory-code').value.trim();
+      const password = document.getElementById('signup-password').value;
+
+      const payload = { role: currentRole, factoryCode, password };
+      if (currentRole === 'worker') {
+        payload.employeeId = document.getElementById('signup-worker-empid').value.trim();
+        payload.skill = document.getElementById('signup-worker-skill').value;
+        payload.shift = document.getElementById('signup-worker-shift').value;
+      } else if (currentRole === 'supervisor') {
+        const idVal = document.getElementById('signup-sup-id').value.trim();
+        if (idVal.includes('@')) payload.email = idVal;
+        else payload.employeeId = idVal;
+        payload.sector = document.getElementById('signup-sup-sector').value;
+      } else if (currentRole === 'manager') {
+        payload.email = document.getElementById('signup-mgr-email').value.trim();
+        payload.managerCode = document.getElementById('signup-mgr-code').value.trim();
+      }
+
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/auth/signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showAlert('error', data.error || 'Account creation failed.');
+          return;
+        }
+        showAlert('success', `Account created for ${data.user.fullName} (${data.user.role}). Opening FactoryGuard AI...`);
+        setTimeout(() => { window.location.href = '/'; }, 500);
+      } catch (_) {
+        showAlert('error', 'Unable to reach FactoryGuard server.');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function initFintechCanvas() {
+      const canvas = document.getElementById('auth-bg-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      let w = 0, h = 0;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const candles = Array.from({ length: 46 }, () => ({
+        height: 24 + Math.random() * 88,
+        wick: 12 + Math.random() * 28,
+        isGreen: Math.random() > 0.42,
+        phase: Math.random() * Math.PI * 2,
+      }));
+      const nodes = Array.from({ length: 18 }, () => ({
+        x: Math.random(), y: 0.15 + Math.random() * 0.7,
+        r: 1.5 + Math.random() * 2.2,
+        vx: (Math.random() - 0.5) * 0.00018,
+        vy: (Math.random() - 0.5) * 0.00014,
+      }));
+
+      function resize() {
+        w = window.innerWidth;
+        h = window.innerHeight;
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      let t = 0;
+      (function draw() {
+        requestAnimationFrame(draw);
+        t += 0.012;
+        ctx.clearRect(0, 0, w, h);
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.045)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < w; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+        for (let y = 0; y < h; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+        const spacing = w / candles.length;
+        candles.forEach((c, idx) => {
+          const cx = idx * spacing + spacing * 0.5;
+          const baseY = h * 0.86 - c.height * 0.45 + Math.sin(t * 0.8 + c.phase) * 6;
+          ctx.strokeStyle = c.isGreen ? 'rgba(16, 185, 129, 0.14)' : 'rgba(56, 189, 248, 0.12)';
+          ctx.beginPath(); ctx.moveTo(cx, baseY - c.wick); ctx.lineTo(cx, baseY + c.height + c.wick * 0.5); ctx.stroke();
+          ctx.fillStyle = c.isGreen ? 'rgba(16, 185, 129, 0.16)' : 'rgba(0, 124, 195, 0.18)';
+          ctx.fillRect(cx - 5, baseY, 10, c.height * 0.6);
+        });
+
+        ctx.save();
+        ctx.strokeStyle = 'rgba(6, 182, 212, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.shadowColor = 'rgba(6, 182, 212, 0.55)';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += 18) {
+          const y = h * 0.58 + Math.sin(x * 0.0042 + t * 0.7) * 58 + Math.cos(x * 0.0021 - t * 0.4) * 32;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.42)';
+        ctx.lineWidth = 2;
+        ctx.shadowColor = 'rgba(16, 185, 129, 0.5)';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += 18) {
+          const y = h * 0.72 + Math.cos(x * 0.0036 - t * 0.65) * 62 + Math.sin(x * 0.0018 + t * 0.5) * 28;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        nodes.forEach((n) => {
+          n.x += n.vx; n.y += n.vy;
+          if (n.x < 0 || n.x > 1) n.vx *= -1;
+          if (n.y < 0.08 || n.y > 0.92) n.vy *= -1;
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.5)';
+          ctx.beginPath(); ctx.arc(n.x * w, n.y * h, n.r, 0, Math.PI * 2); ctx.fill();
+        });
+      })();
+    }
+
+    initFintechCanvas();
+    setRole('worker');
+    setAuthMode(resolveInitialMode(), false);
+  </script>
+</body>
+</html>
