@@ -1,3 +1,3 @@
-const app = require('../src/factoryguard_core');
+const app = require('../src/server');
 
 module.exports = app;

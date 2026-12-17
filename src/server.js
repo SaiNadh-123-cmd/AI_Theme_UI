@@ -21,11 +21,19 @@ const DASHBOARD_HTML_PATH = path.join(__dirname, '..', 'factoryguard.html');
 const SHELL_HTML_PATH = path.join(__dirname, '..', 'synthesis_matured_ai_application_shell.html');
 const EDGE_CSV_PATH = path.join(__dirname, '..', 'data', 'factoryguard_edge_cases.csv');
 
+let HTML_FALLBACK_BUNDLE = null;
+try {
+  HTML_FALLBACK_BUNDLE = require('./htmlFallback.json');
+} catch (_) {}
+
 function readBundledFile(literalPath, relFallback) {
   for (const p of [literalPath, path.join(ROOT_DIR, relFallback), path.join(process.cwd(), relFallback)]) {
     try {
       if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
     } catch (_) {}
+  }
+  if (HTML_FALLBACK_BUNDLE && typeof HTML_FALLBACK_BUNDLE[relFallback] === 'string') {
+    return HTML_FALLBACK_BUNDLE[relFallback];
   }
   return null;
 }
