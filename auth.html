@@ -466,6 +466,24 @@
     </div>
   </main>
 
+  <!-- Floating Demo Credentials Reference Card (Bottom-Right) -->
+  <aside id="demo-access-badge" aria-label="Demo Factory and Manager Codes" class="sm:fixed sm:bottom-4 sm:right-4 z-30 mx-4 mb-5 sm:m-0 rounded-xl bg-slate-950/90 backdrop-blur-md border border-sky-400/35 px-4 py-3 shadow-2xl shadow-slate-950/80 text-xs">
+    <div class="flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] uppercase text-sky-400 font-semibold mb-1.5">
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+      <span>Demo Access Codes</span>
+    </div>
+    <div class="space-y-1 font-mono text-xs">
+      <div class="flex items-center justify-between gap-4">
+        <span class="text-slate-400">Factory Code:</span>
+        <button type="button" onclick="applyDemoCode('factory')" title="Click to fill Factory Code" class="text-white font-semibold hover:text-sky-300 transition-colors select-all">988573</button>
+      </div>
+      <div class="flex items-center justify-between gap-4">
+        <span class="text-slate-400">Manager Code:</span>
+        <button type="button" onclick="applyDemoCode('manager')" title="Click to fill Manager Code" class="text-emerald-300 font-semibold hover:text-emerald-200 transition-colors select-all">98857368</button>
+      </div>
+    </div>
+  </aside>
+
   <script>
     const I18N = {
       en: {
@@ -814,6 +832,18 @@
     initFintechCanvas();
     setRole('worker');
     setAuthMode(resolveInitialMode(), false);
+
+    function applyDemoCode(kind) {
+      if (kind === 'factory') {
+        ['signin-factory-code', 'signup-factory-code'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.value = '988573';
+        });
+      } else if (kind === 'manager') {
+        const el = document.getElementById('signup-mgr-code');
+        if (el) el.value = '98857368';
+      }
+    }
   </script>
 </body>
 </html>
