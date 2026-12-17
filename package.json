@@ -7,7 +7,7 @@
     "node": "22.x"
   },
   "scripts": {
-    "start": "node src/server.js",
+    "start": "node src/factoryguard_core.js",
     "db:setup": "node scripts/setup-db.js",
     "test": "node --test tests/factoryguard.test.js"
   },

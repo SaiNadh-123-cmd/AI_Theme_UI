@@ -7,7 +7,7 @@ const { parseCsvDataset } = require('../src/engines/csvParser');
 const { DEFAULT_THRESHOLDS, computePriorityScore, evaluateRisks, buildRecoveryPlan } = require('../src/engines/riskEngine');
 const { generateExplanation } = require('../src/engines/aiEngine');
 const { SCENARIOS } = require('../src/engines/scenarios');
-const { app, store } = require('../src/server');
+const { app, store } = require('../src/factoryguard_core');
 
 let baseUrl = '';
 let serverHandle = null;
@@ -422,7 +422,7 @@ test('7. Vercel Serverless Entrypoint (api/index.js) & vercel.json Configuration
   assert.ok(Array.isArray(vercelCfg.rewrites) && vercelCfg.rewrites.some((r) => r.destination === '/api/index.js'));
   assert.ok(vercelCfg.functions && vercelCfg.functions['api/index.js']);
 
-  const srvMod = require('../src/server');
+  const srvMod = require('../src/factoryguard_core');
   assert.equal(typeof srvMod, 'function');
   const handler = require('../api/index.js');
   assert.equal(typeof handler, 'function');
