@@ -37,6 +37,50 @@ function hashToken(rawToken) {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
+function getSessionSecret() {
+  if (process.env.SESSION_SECRET) return String(process.env.SESSION_SECRET);
+  return crypto
+    .createHash('sha256')
+    .update(`${process.env.MANAGER_AUTH_CODE || '98857368'}:${process.env.FACTORY_CODE || '988573'}:factoryguard_v1`)
+    .digest('hex');
+}
+
+function signStatelessSession(user) {
+  const payload = {
+    id: user.id,
+    role: user.role,
+    factory_code: user.factory_code,
+    employee_id: user.employee_id || null,
+    email: user.email || null,
+    full_name: user.full_name,
+    sector: user.sector || null,
+    skills: user.skills || [],
+    shift: user.shift || 'Day',
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    nonce: crypto.randomBytes(8).toString('hex'),
+  };
+  const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(b64).digest('base64url');
+  return `${b64}.${sig}`;
+}
+
+function verifyStatelessSession(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) return null;
+  const [b64, sig] = parts;
+  const expected = crypto.createHmac('sha256', getSessionSecret()).update(b64).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+    if (!payload || !payload.exp || payload.exp <= Date.now()) return null;
+    return payload;
+  } catch (_) {
+    return null;
+  }
+}
+
 function createInitialFactoryState(factoryCode) {
   const isPrimary = factoryCode === (process.env.FACTORY_CODE || '988573');
   return {
@@ -471,10 +515,10 @@ class StorageManager {
   }
 
   async createSession(userId) {
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = hashToken(rawToken);
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
     if (this.mode === 'postgres') {
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = hashToken(rawToken);
       await this.pool.query(
         'INSERT INTO user_sessions (user_id, token_hash, expires_at) VALUES ($1, $2, $3)',
         [userId, tokenHash, expiresAt]
@@ -483,8 +527,10 @@ class StorageManager {
       return rawToken;
     }
 
-    this.memDb.sessions.push({ token_hash: tokenHash, user_id: userId, expires_at: expiresAt });
     const u = this.memDb.users.find((x) => x.id === userId);
+    const rawToken = u ? signStatelessSession(u) : crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashToken(rawToken);
+    this.memDb.sessions.push({ token_hash: tokenHash, user_id: userId, expires_at: expiresAt });
     if (u) u.last_login_at = new Date().toISOString();
     this._saveFileDb();
     return rawToken;
@@ -503,10 +549,17 @@ class StorageManager {
       return res.rows[0] || null;
     }
 
+    if (Array.isArray(this.memDb.revokedTokens) && this.memDb.revokedTokens.includes(tokenHash)) {
+      return null;
+    }
     const nowMs = Date.now();
     const sess = this.memDb.sessions.find((s) => s.token_hash === tokenHash && Date.parse(s.expires_at) > nowMs);
-    if (!sess) return null;
-    return this.memDb.users.find((u) => u.id === sess.user_id) || null;
+    if (sess) {
+      const found = this.memDb.users.find((u) => u.id === sess.user_id);
+      if (found) return found;
+    }
+    // Cross-container serverless session fallback (when another instance signed the cookie)
+    return verifyStatelessSession(rawToken);
   }
 
   async deleteSession(rawToken) {
@@ -516,6 +569,8 @@ class StorageManager {
       await this.pool.query('DELETE FROM user_sessions WHERE token_hash = $1', [tokenHash]);
       return;
     }
+    if (!Array.isArray(this.memDb.revokedTokens)) this.memDb.revokedTokens = [];
+    this.memDb.revokedTokens.push(tokenHash);
     this.memDb.sessions = this.memDb.sessions.filter((s) => s.token_hash !== tokenHash);
     this._saveFileDb();
   }
