@@ -422,7 +422,10 @@ test('7. Vercel Serverless Entrypoint (api/index.js) & vercel.json Configuration
   assert.ok(Array.isArray(vercelCfg.rewrites) && vercelCfg.rewrites.some((r) => r.destination === '/api/index.js'));
   assert.ok(vercelCfg.functions && vercelCfg.functions['api/index.js']);
 
+  const srvMod = require('../server');
+  assert.equal(typeof srvMod, 'function');
   const handler = require('../api/index.js');
+  assert.equal(typeof handler, 'function');
   const srv = http.createServer((req, res) => handler(req, res));
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   try {

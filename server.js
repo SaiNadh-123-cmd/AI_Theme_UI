@@ -1600,4 +1600,9 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, store, startServer, ensureInitialized };
+app.app = app;
+app.store = store;
+app.startServer = startServer;
+app.ensureInitialized = ensureInitialized;
+
+module.exports = app;
