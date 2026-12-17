@@ -4,12 +4,19 @@
  * and automatic persistent JSON file storage (data/factoryguard_db.json) otherwise.
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { Pool } = require('pg');
 const { DEFAULT_THRESHOLDS } = require('./engines/riskEngine');
 
-const DATA_FILE = path.join(__dirname, '..', 'data', 'factoryguard_db.json');
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const REPO_DATA_FILE = path.join(__dirname, '..', 'data', 'factoryguard_db.json');
+const DATA_FILE = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'factoryguard_db.json')
+  : REPO_DATA_FILE;
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -253,54 +260,107 @@ class StorageManager {
   }
 
   async init() {
+    const connStr = String(process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
     const hasPgPass = Boolean(String(process.env.PGPASSWORD || '').trim());
-    if (hasPgPass) {
-      const pool = new Pool({
-        host: process.env.PGHOST || 'localhost',
-        port: Number(process.env.PGPORT || 5432),
-        user: process.env.PGUSER || 'postgres',
-        password: process.env.PGPASSWORD,
-        database: process.env.PGDATABASE || 'factoryguard_tcs_db',
-      });
+    if (connStr || hasPgPass) {
+      const poolConfig = connStr
+        ? {
+            connectionString: connStr,
+            ssl: /localhost|127\.0\.0\.1/.test(connStr) ? false : { rejectUnauthorized: false },
+          }
+        : {
+            host: process.env.PGHOST || 'localhost',
+            port: Number(process.env.PGPORT || 5432),
+            user: process.env.PGUSER || 'postgres',
+            password: process.env.PGPASSWORD,
+            database: process.env.PGDATABASE || 'factoryguard_tcs_db',
+          };
+      const pool = new Pool(poolConfig);
       try {
         await pool.query('SELECT 1');
+        await this._ensurePostgresSchema(pool);
         this.pool = pool;
         this.mode = 'postgres';
-        console.log(`Storage connected to isolated PostgreSQL DB: ${process.env.PGDATABASE || 'factoryguard_tcs_db'}`);
+        console.log(`Storage connected to PostgreSQL DB: ${connStr ? 'DATABASE_URL' : process.env.PGDATABASE || 'factoryguard_tcs_db'}`);
         return;
       } catch (err) {
-        console.warn(`PostgreSQL unavailable (${err.message}); falling back to persistent local DB file.`);
+        console.warn(`PostgreSQL unavailable (${err.message}); falling back to JSON store.`);
         await pool.end().catch(() => {});
       }
     }
 
     this.mode = 'file';
     this._loadFileDb();
-    console.log(`Storage initialized with persistent file store: ${DATA_FILE}`);
+    console.log(`Storage initialized with ${IS_SERVERLESS ? 'ephemeral /tmp' : 'persistent'} file store: ${DATA_FILE}`);
+  }
+
+  async _ensurePostgresSchema(pool) {
+    const schemaPath = path.join(__dirname, '..', 'db', 'schema.sql');
+    if (fs.existsSync(schemaPath)) {
+      const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+      await pool.query(schemaSql);
+    }
+    const primaryFactory = process.env.FACTORY_CODE || '988573';
+    for (const [code, name, loc] of [
+      [primaryFactory, 'TCS Inventory Smart Plant A', 'Pune Industrial Corridor'],
+      ['774411', 'TCS Inventory Aux Plant B', 'Chennai Tech Park'],
+    ]) {
+      await pool.query(
+        `INSERT INTO factories (factory_code, name, location) VALUES ($1, $2, $3) ON CONFLICT (factory_code) DO NOTHING`,
+        [code, name, loc]
+      );
+      const existing = await pool.query('SELECT factory_code FROM operational_state WHERE factory_code = $1', [code]);
+      if (existing.rowCount === 0) {
+        const initState = createInitialFactoryState(code);
+        await pool.query(
+          `INSERT INTO operational_state (factory_code, state_json, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (factory_code) DO NOTHING`,
+          [code, JSON.stringify(initState)]
+        );
+      }
+    }
   }
 
   _loadFileDb() {
-    if (!fs.existsSync(path.dirname(DATA_FILE))) {
-      fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-    }
-    if (fs.existsSync(DATA_FILE)) {
-      try {
-        this.memDb = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-        return;
-      } catch (_) {}
-    }
+    try {
+      if (!fs.existsSync(path.dirname(DATA_FILE))) {
+        fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+      }
+      const sourceFile = fs.existsSync(DATA_FILE)
+        ? DATA_FILE
+        : IS_SERVERLESS && fs.existsSync(REPO_DATA_FILE)
+          ? REPO_DATA_FILE
+          : null;
+      if (sourceFile) {
+        try {
+          this.memDb = JSON.parse(fs.readFileSync(sourceFile, 'utf8'));
+          if (IS_SERVERLESS && sourceFile !== DATA_FILE) this._saveFileDb();
+          return;
+        } catch (_) {}
+      }
+    } catch (_) {}
     this.memDb = createInitialDb();
     this._saveFileDb();
   }
 
   _saveFileDb() {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(this.memDb, null, 2), 'utf8');
+    try {
+      fs.writeFileSync(DATA_FILE, JSON.stringify(this.memDb, null, 2), 'utf8');
+    } catch (_) {
+      // Keep in-memory state intact if filesystem write is restricted
+    }
   }
 
   getStatus() {
     return {
-      mode: this.mode,
-      database: this.mode === 'postgres' ? process.env.PGDATABASE || 'factoryguard_tcs_db' : 'data/factoryguard_db.json',
+      mode: this.mode === 'postgres' ? 'postgres' : IS_SERVERLESS ? 'serverless-tmp' : 'file',
+      database:
+        this.mode === 'postgres'
+          ? process.env.DATABASE_URL || process.env.POSTGRES_URL
+            ? 'Cloud PostgreSQL (DATABASE_URL)'
+            : process.env.PGDATABASE || 'factoryguard_tcs_db'
+          : IS_SERVERLESS
+            ? '/tmp/factoryguard_db.json (configure DATABASE_URL on Vercel for permanent persistence)'
+            : 'data/factoryguard_db.json',
     };
   }
 

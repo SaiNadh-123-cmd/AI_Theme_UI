@@ -415,3 +415,25 @@ test('6. Workforce Overview (1-20), Tata Live Demand API, Technician Query AI ->
   assert.ok(st2.body.machines.some((m) => m.machineNumber === 22 && m.id === 'M-22'));
   assert.ok(st2.body.managerNotifications.some((n) => n.type === 'SUPERVISOR_CHATBOT_AI_UPDATE'));
 });
+
+test('7. Vercel Serverless Entrypoint (api/index.js) & vercel.json Configuration', async () => {
+  const http = require('node:http');
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8'));
+  assert.ok(Array.isArray(vercelCfg.rewrites) && vercelCfg.rewrites.some((r) => r.destination === '/api/index.js'));
+  assert.ok(vercelCfg.functions && vercelCfg.functions['api/index.js']);
+
+  const handler = require('../api/index.js');
+  const srv = http.createServer((req, res) => handler(req, res));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const port = srv.address().port;
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json());
+    assert.equal(health.ok, true);
+    const signinRes = await fetch(`http://127.0.0.1:${port}/signin`);
+    assert.equal(signinRes.status, 200);
+    const html = await signinRes.text();
+    assert.ok(html.includes('Theme_logo.png'));
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+});

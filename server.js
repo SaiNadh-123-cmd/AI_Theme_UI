@@ -16,12 +16,33 @@ const {
 const { SCENARIOS } = require('./src/engines/scenarios');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 8765);
 const SESSION_COOKIE = 'fg_sid';
 const MANAGER_AUTH_CODE = String(process.env.MANAGER_AUTH_CODE || '98857368').trim();
 const store = new StorageManager();
 
+let initPromise = null;
+async function ensureInitialized() {
+  if (store.pool || store.memDb) return;
+  if (!initPromise) {
+    initPromise = store.init().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  await initPromise;
+}
+
 app.use(express.json({ limit: '4mb' }));
+app.use(async (_req, _res, next) => {
+  try {
+    await ensureInitialized();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 function parseCookies(cookieHeader) {
   const out = {};
@@ -36,15 +57,19 @@ function parseCookies(cookieHeader) {
   return out;
 }
 
+function cookieSecuritySuffix() {
+  return process.env.VERCEL || process.env.VERCEL_ENV ? '; Secure' : '';
+}
+
 function setSessionCookie(res, token) {
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 60 * 60}`
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 60 * 60}${cookieSecuritySuffix()}`
   );
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${cookieSecuritySuffix()}`);
 }
 
 function sanitizeUser(u) {
@@ -1531,7 +1556,7 @@ app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'su
 app.use(express.static(__dirname));
 
 async function startServer() {
-  await store.init();
+  await ensureInitialized();
   const primaryFactory = process.env.FACTORY_CODE || '988573';
   const timer = setInterval(async () => {
     try {
@@ -1543,7 +1568,7 @@ async function startServer() {
   timer.unref();
 
   return app.listen(PORT, () => {
-    console.log(`FactoryGuard AI (TCS Inventory) running at http://localhost:${PORT}`);
+    console.log(`FactoryGuard AI (AI Inventory Management) running at http://localhost:${PORT}`);
   });
 }
 
@@ -1554,4 +1579,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, store, startServer };
+module.exports = { app, store, startServer, ensureInitialized };
