@@ -2,18 +2,20 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { StorageManager, verifyPassword } = require('./src/store');
-const { CSV_TEMPLATE, parseCsvDataset, serializeValidatedCsv } = require('./src/engines/csvParser');
-const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./src/engines/riskEngine');
-const { generateExplanation, fetchTataLiveDemandRate } = require('./src/engines/aiEngine');
+const { StorageManager, verifyPassword } = require('./store');
+const { CSV_TEMPLATE, parseCsvDataset, serializeValidatedCsv } = require('./engines/csvParser');
+const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./engines/riskEngine');
+const { generateExplanation, fetchTataLiveDemandRate } = require('./engines/aiEngine');
 const {
   executeAutonomousIncidentDecision,
   checkExpiredIncidentSlas,
   rebalanceLiveDemand,
   processTechnicianQueryUpdate,
   computeCsvFuturePredictions,
-} = require('./src/engines/autonomousEngine');
-const { SCENARIOS } = require('./src/engines/scenarios');
+} = require('./engines/autonomousEngine');
+const { SCENARIOS } = require('./engines/scenarios');
+
+const ROOT_DIR = path.join(__dirname, '..');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -240,9 +242,9 @@ app.get('/api/health', async (_req, res) => {
 
 function resolveAppFile(relPath) {
   const candidates = [
-    path.join(__dirname, relPath),
+    path.join(ROOT_DIR, relPath),
     path.join(process.cwd(), relPath),
-    path.join(__dirname, 'public', relPath),
+    path.join(ROOT_DIR, 'public', relPath),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -658,7 +660,7 @@ app.post('/api/scenarios/:id', requireAuth, requireRole('manager', 'supervisor')
   const state = await store.getFactoryState(req.user.factory_code);
 
   if (id === 'RESET') {
-    const baseline = require('./src/store').createInitialFactoryState(req.user.factory_code);
+    const baseline = require('./store').createInitialFactoryState(req.user.factory_code);
     // Preserve persistent operational actions, escalations, thresholds, and workers
     state.records = baseline.records;
     state.activeScenario = null;
@@ -1568,7 +1570,7 @@ app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'su
   res.json({ ok: true, parsed, report });
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(ROOT_DIR, 'public')));
 
 app.use((err, _req, res, _next) => {
   console.error('Serverless/Express error:', err);

@@ -2,12 +2,12 @@
   "name": "ai-theme-ui",
   "version": "2.6.0",
   "description": "SYNTHESIS Adaptive AI Application Shell with dedicated PostgreSQL authentication",
-  "main": "server.js",
+  "main": "api/index.js",
   "engines": {
     "node": "22.x"
   },
   "scripts": {
-    "start": "node server.js",
+    "start": "node src/server.js",
     "db:setup": "node scripts/setup-db.js",
     "test": "node --test tests/factoryguard.test.js"
   },
