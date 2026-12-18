@@ -202,7 +202,7 @@
 
       <!-- Left: Theme Logo Brand + Factory Code -->
       <div class="order-1 pointer-events-auto ui-layer ui-fade-target flex items-center gap-2.5 min-w-0">
-        <button onclick="switchModule('overview')" class="group flex items-center gap-2.5 text-left focus:outline-none min-w-0">
+        <button id="hud-brand-btn" onclick="navigateHome()" class="group flex items-center gap-2.5 text-left focus:outline-none min-w-0">
           <div class="w-9 h-9 shrink-0 rounded-lg bg-white p-0.5 flex items-center justify-center shadow overflow-hidden">
             <img src="Theme_logo.png" alt="AI Inventory Management Logo" class="w-full h-full object-contain" />
           </div>
@@ -216,13 +216,19 @@
         </button>
       </div>
 
-      <!-- Center: Floating Spatial Primary Pills -->
-      <nav class="order-3 lg:order-2 w-full lg:w-auto justify-center pointer-events-auto ui-layer ui-fade-target glass-panel rounded-full p-1 flex items-center gap-1 shrink-0" aria-label="Primary Spatial Views">
+      <!-- Center: Floating Spatial Primary Pills (Manager & Supervisor only) -->
+      <nav id="primary-nav-bar" style="display:none" class="hidden order-3 lg:order-2 w-full lg:w-auto justify-center pointer-events-auto ui-layer ui-fade-target glass-panel rounded-full p-1 items-center gap-1 shrink-0" aria-label="Primary Spatial Views">
         <button id="pill-overview" onclick="switchModule('overview')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-ivory bg-white/10">01 OVERVIEW</button>
         <button id="pill-telemetry" onclick="switchModule('telemetry')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">02 MACHINES</button>
         <button id="pill-impact" onclick="switchModule('impact')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">03 PREDICTIONS</button>
         <button id="pill-worker" onclick="switchModule('worker')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">WORKER VIEW</button>
       </nav>
+
+      <!-- Static Title Header for Worker Role (Single-view portal, no tab switcher) -->
+      <div id="worker-static-header" style="display:none" class="hidden order-3 lg:order-2 w-full lg:w-auto justify-center pointer-events-auto ui-layer ui-fade-target glass-panel rounded-full px-4 py-1.5 items-center gap-2 shrink-0" aria-label="Worker Operations Overview">
+        <span class="w-1.5 h-1.5 rounded-full accent-bg"></span>
+        <span class="font-mono text-[10px] sm:text-[11px] tracking-[0.16em] uppercase text-ivory font-semibold">Worker Operations Overview</span>
+      </div>
 
       <!-- Right: SFX, Inspect 3D, Theme Adapter, User Badge & Sign Out -->
       <div class="order-2 lg:order-3 pointer-events-auto flex items-center gap-1.5 shrink-0">
@@ -257,8 +263,8 @@
   <main class="relative z-20 ui-layer ui-fade-target flex-1 flex flex-col justify-start pt-28 md:pt-20 pb-8 px-4 sm:px-8">
     <div class="max-w-7xl w-full mx-auto space-y-5">
 
-      <!-- 12-Module Spatial Pill Strip (Visible for Manager & Supervisor) -->
-      <div id="module-strip-wrap" class="hidden glass-panel rounded-2xl p-2 flex flex-wrap items-center gap-1.5"></div>
+      <!-- 12-Module Spatial Pill Strip (Visible for Manager & Supervisor only) -->
+      <div id="module-strip-wrap" style="display:none" class="hidden glass-panel rounded-2xl p-2 flex-wrap items-center gap-1.5"></div>
 
       <!-- Toast Feedback Banner -->
       <div id="toast-bar" class="hidden glass-panel px-4 py-2.5 rounded-xl font-mono text-xs border"></div>
@@ -641,8 +647,53 @@
       { id: 'settings',    label: '12 THRESHOLDS',         roles: ['manager', 'supervisor'] },
     ];
 
+    const ROLE_NAV_CONFIG = {
+      worker: {
+        defaultModule: 'worker',
+        allowedModules: ['worker'],
+        primaryPills: [],
+        showTabSwitcher: false,
+        staticHeaderTitle: 'Worker Operations Overview',
+      },
+      supervisor: {
+        defaultModule: 'overview',
+        allowedModules: MODULES.filter((m) => m.roles.includes('supervisor')).map((m) => m.id),
+        primaryPills: ['overview', 'telemetry', 'impact', 'worker'],
+        showTabSwitcher: true,
+      },
+      manager: {
+        defaultModule: 'overview',
+        allowedModules: MODULES.filter((m) => m.roles.includes('manager')).map((m) => m.id),
+        primaryPills: ['overview', 'telemetry', 'impact', 'worker'],
+        showTabSwitcher: true,
+      },
+    };
+
+    const SUBROUTE_MODULE_ALIASES = {
+      overview: 'overview',
+      mission: 'overview',
+      missions: 'overview',
+      prediction: 'impact',
+      predictions: 'impact',
+      impact: 'impact',
+      workflow: 'actions',
+      workflows: 'actions',
+      actions: 'actions',
+      machines: 'telemetry',
+      telemetry: 'telemetry',
+      risks: 'risks',
+      orders: 'orders',
+      recovery: 'recovery',
+      workforce: 'workforce',
+      worker: 'worker',
+      escalations: 'escalations',
+      records: 'records',
+      settings: 'settings',
+    };
+
     let appState = null;
     let activeModule = 'overview';
+    let initialRouteApplied = false;
     let selectedOrderForRecovery = 'ORD-4082';
     let selectedMachineForChart = 'M-201';
     let selectedRiskFilter = 'All';
@@ -685,6 +736,29 @@
 
     async function signOut() { await fetch('/api/auth/signout', { method: 'POST' }); window.location.href = '/signin'; }
 
+    function getRoleNavConfig(role) {
+      return ROLE_NAV_CONFIG[role] || ROLE_NAV_CONFIG.worker;
+    }
+
+    function resolveModuleFromUrl(role) {
+      const cfg = getRoleNavConfig(role);
+      if (role === 'worker') {
+        const hasStaleLocation =
+          (window.location.pathname && window.location.pathname !== '/' && window.location.pathname !== '/dashboard') ||
+          Boolean(window.location.search) ||
+          Boolean(window.location.hash);
+        if (hasStaleLocation && window.history && typeof window.history.replaceState === 'function') {
+          window.history.replaceState(null, '', '/');
+        }
+        return 'worker';
+      }
+      const params = new URLSearchParams(window.location.search);
+      const raw = (params.get('module') || params.get('view') || params.get('tab') || window.location.hash.replace(/^#\/?/, '') || '').trim().toLowerCase();
+      const mapped = SUBROUTE_MODULE_ALIASES[raw] || raw;
+      if (mapped && cfg.allowedModules.includes(mapped)) return mapped;
+      return cfg.defaultModule;
+    }
+
     async function refreshState() {
       appState = await api('/api/state');
       const u = appState.user;
@@ -693,18 +767,54 @@
       document.getElementById('hud-domain-sub').textContent = `${appState.factory.factoryName} • CODE ${appState.factory.factoryCode}`;
       document.getElementById('hud-storage-badge').textContent = `DB: ${appState.storage.mode.toUpperCase()}`;
 
-      if (u.role === 'worker') activeModule = 'worker';
+      const cfg = getRoleNavConfig(u.role);
+      if (u.role === 'worker') {
+        activeModule = resolveModuleFromUrl('worker');
+      } else if (!initialRouteApplied) {
+        activeModule = resolveModuleFromUrl(u.role);
+      } else if (!cfg.allowedModules.includes(activeModule)) {
+        activeModule = cfg.defaultModule;
+      }
+      initialRouteApplied = true;
       renderModuleNavigation();
       await renderActiveModule();
     }
 
     function renderModuleNavigation() {
       const role = appState.user.role;
+      const cfg = getRoleNavConfig(role);
+      const primaryNav = document.getElementById('primary-nav-bar');
+      const workerStatic = document.getElementById('worker-static-header');
       const strip = document.getElementById('module-strip-wrap');
-      if (role === 'worker') {
-        strip.classList.add('hidden');
-      } else {
+
+      if (!cfg.showTabSwitcher || role === 'worker') {
+        if (primaryNav) {
+          primaryNav.classList.add('hidden');
+          primaryNav.style.display = 'none';
+        }
+        if (strip) {
+          strip.classList.add('hidden');
+          strip.style.display = 'none';
+          strip.innerHTML = '';
+        }
+        if (workerStatic) {
+          workerStatic.classList.remove('hidden');
+          workerStatic.style.display = 'flex';
+        }
+        return;
+      }
+
+      if (workerStatic) {
+        workerStatic.classList.add('hidden');
+        workerStatic.style.display = 'none';
+      }
+      if (primaryNav) {
+        primaryNav.classList.remove('hidden');
+        primaryNav.style.display = 'flex';
+      }
+      if (strip) {
         strip.classList.remove('hidden');
+        strip.style.display = 'flex';
         strip.innerHTML = MODULES.filter((m) => m.roles.includes(role))
           .map((m) => `<button onclick="switchModule('${m.id}')" class="mod-pill ${activeModule === m.id ? 'active' : ''} px-3 py-1.5 rounded-xl border border-white/10 font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hover:text-white transition-all">${esc(m.label)}</button>`)
           .join('');
@@ -712,14 +822,32 @@
       ['overview', 'telemetry', 'impact', 'worker'].forEach((id) => {
         const p = document.getElementById(`pill-${id}`);
         if (!p) return;
-        p.classList.toggle('hidden', role === 'worker' && id !== 'worker');
-        p.className = activeModule === id
-          ? 'nav-pill px-2.5 sm:px-3.5 py-1.5 rounded-full font-mono text-[10px] sm:text-[11px] tracking-wider uppercase transition-all text-ivory bg-white/15'
-          : 'nav-pill px-2.5 sm:px-3.5 py-1.5 rounded-full font-mono text-[10px] sm:text-[11px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory';
+        const allowed = cfg.primaryPills.includes(id);
+        p.style.display = allowed ? '' : 'none';
+        p.className = `nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all ${
+          activeModule === id ? 'text-ivory bg-white/15' : 'text-[#CBD5E1] hover:text-ivory'
+        }${allowed ? '' : ' hidden'}`;
       });
     }
 
+    function navigateHome() {
+      const role = appState?.user?.role;
+      const cfg = getRoleNavConfig(role);
+      return switchModule(cfg.defaultModule);
+    }
+
     async function switchModule(modId) {
+      const role = appState?.user?.role;
+      const cfg = getRoleNavConfig(role);
+      if (role && !cfg.allowedModules.includes(modId)) {
+        activeModule = cfg.defaultModule;
+        if (role === 'worker' && window.history && typeof window.history.replaceState === 'function') {
+          window.history.replaceState(null, '', '/');
+        }
+        renderModuleNavigation();
+        await renderActiveModule();
+        return;
+      }
       activeModule = modId;
       playTactileClick(620, 0.03);
       renderModuleNavigation();
@@ -1893,6 +2021,18 @@
       initCustomCursorAndOrbit();
       animateWebGL();
       refreshState().catch((err) => showToast(err.message, true));
+
+      const syncRouteToRole = () => {
+        if (!appState?.user?.role) return;
+        const target = resolveModuleFromUrl(appState.user.role);
+        if (target !== activeModule) {
+          activeModule = target;
+          renderModuleNavigation();
+          renderActiveModule();
+        }
+      };
+      window.addEventListener('hashchange', syncRouteToRole);
+      window.addEventListener('popstate', syncRouteToRole);
 
       // Periodic poll every 10s so SLA timeouts & notifications auto-sync — paused whenever user is focused/typing
       setInterval(() => {

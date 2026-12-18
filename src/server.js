@@ -275,6 +275,70 @@ app.get('/shell', (_req, res) => {
   return res.type('html').send(html);
 });
 
+const SUBROUTE_ALIASES = {
+  overview: 'overview',
+  mission: 'overview',
+  missions: 'overview',
+  prediction: 'impact',
+  predictions: 'impact',
+  impact: 'impact',
+  workflow: 'actions',
+  workflows: 'actions',
+  actions: 'actions',
+  machines: 'telemetry',
+  telemetry: 'telemetry',
+  risks: 'risks',
+  orders: 'orders',
+  recovery: 'recovery',
+  workforce: 'workforce',
+  worker: 'worker',
+  escalations: 'escalations',
+  records: 'records',
+  settings: 'settings',
+};
+
+const DASHBOARD_SUBROUTES = [
+  '/worker',
+  '/worker/*',
+  '/dashboard/*',
+  '/overview',
+  '/mission',
+  '/missions',
+  '/prediction',
+  '/predictions',
+  '/workflow',
+  '/workflows',
+  '/machines',
+  '/telemetry',
+  '/impact',
+  '/risks',
+  '/orders',
+  '/recovery',
+  '/workforce',
+  '/actions',
+  '/escalations',
+  '/records',
+  '/settings',
+];
+
+app.get(DASHBOARD_SUBROUTES, async (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[SESSION_COOKIE];
+  if (!token) return res.redirect('/signin');
+  const user = await store.getUserBySession(token);
+  if (!user) {
+    clearSessionCookie(res);
+    return res.redirect('/signin');
+  }
+  if (user.role === 'worker') {
+    return res.redirect('/');
+  }
+  const segs = req.path.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+  const key = (segs[segs[0] === 'dashboard' ? 1 : 0] || '').toLowerCase();
+  const mapped = SUBROUTE_ALIASES[key];
+  return res.redirect(mapped ? `/?module=${encodeURIComponent(mapped)}` : '/');
+});
+
 app.get(['/', '/dashboard'], async (req, res) => {
   const cookies = parseCookies(req.headers.cookie);
   const token = cookies[SESSION_COOKIE];

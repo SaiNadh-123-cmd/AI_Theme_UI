@@ -442,3 +442,34 @@ test('7. Vercel Serverless Entrypoint (api/index.js) & vercel.json Configuration
     await new Promise((r) => srv.close(r));
   }
 });
+
+test('8. Worker Portal Single-View Navigation Config & Sub-Route Redirects', async () => {
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-501', password: 'workerpass' }),
+  });
+  assert.equal(wIn.status, 200);
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  for (const subRoute of ['/mission', '/prediction', '/predictions', '/workflow', '/machines', '/dashboard/mission', '/worker/overview']) {
+    const rWorker = await fetch(`${baseUrl}${subRoute}`, { headers: { Cookie: workerCookie }, redirect: 'manual' });
+    assert.equal(rWorker.status, 302, `Expected worker sub-route ${subRoute} to redirect`);
+    assert.equal(rWorker.headers.get('location'), '/');
+  }
+
+  const rMgrPred = await fetch(`${baseUrl}/prediction`, { headers: { Cookie: mgrCookie }, redirect: 'manual' });
+  assert.equal(rMgrPred.status, 302);
+  assert.equal(rMgrPred.headers.get('location'), '/?module=impact');
+
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: workerCookie } }).then((r) => r.text());
+  assert.ok(dashHtml.includes('id="worker-static-header"'));
+  assert.ok(dashHtml.includes('Worker Operations Overview'));
+  assert.ok(dashHtml.includes('ROLE_NAV_CONFIG'));
+});
