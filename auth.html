@@ -10,6 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/fg-i18n-fx.js"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -183,6 +184,12 @@
         <option value="hi" class="bg-slate-900 text-white">हिन्दी (Hindi)</option>
         <option value="te" class="bg-slate-900 text-white">తెలుగు (Telugu)</option>
         <option value="ta" class="bg-slate-900 text-white">தமிழ் (Tamil)</option>
+        <option value="kn" class="bg-slate-900 text-white">ಕನ್ನಡ (Kannada)</option>
+        <option value="ml" class="bg-slate-900 text-white">മലയാളം (Malayalam)</option>
+        <option value="or" class="bg-slate-900 text-white">ଓଡ଼ିଆ (Odia)</option>
+        <option value="mr" class="bg-slate-900 text-white">मराठी (Marathi)</option>
+        <option value="bn" class="bg-slate-900 text-white">বাংলা (Bengali)</option>
+        <option value="gu" class="bg-slate-900 text-white">ગુજરાતી (Gujarati)</option>
       </select>
     </div>
   </div>
@@ -191,7 +198,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
 
       <!-- Left Column (lg:col-span-7): AI Inventory Management Showcase & 3 Floating HUD Cards -->
-      <section class="hidden lg:flex lg:col-span-7 flex-col space-y-7">
+      <section id="auth-hero-col" class="hidden lg:flex lg:col-span-7 flex-col space-y-7">
         <div class="flex items-start gap-5">
           <!-- 96x96 White Card with Theme Logo -->
           <div class="showcase-logo-card w-24 h-24 shrink-0 rounded-2xl flex items-center justify-center p-1.5 overflow-hidden">
@@ -485,60 +492,9 @@
   </aside>
 
   <script>
-    const I18N = {
-      en: {
-        signinTitle: 'Welcome back',
-        signinSub: 'Sign in to access your AI Inventory Management operations plane',
-        signinBtn: 'Sign In',
-        signupTitle: 'Create an account',
-        signupSub: 'Register authorized plant credentials for FactoryGuard AI',
-        signupBtn: 'Create Account',
-        noAccount: "Don't have an account?",
-        createOne: 'Create one',
-        hasAccount: 'Already have an account?',
-        signInInstead: 'Sign in instead',
-      },
-      hi: {
-        signinTitle: 'वापसी पर स्वागत है',
-        signinSub: 'AI इन्वेंट्री प्लांट संचालन के लिए साइन इन करें',
-        signinBtn: 'साइन इन करें',
-        signupTitle: 'खाता बनाएं',
-        signupSub: 'FactoryGuard AI के लिए अधिकृत प्लांट खाता पंजीकृत करें',
-        signupBtn: 'खाता बनाएं',
-        noAccount: 'खाता नहीं है?',
-        createOne: 'नया बनाएं',
-        hasAccount: 'पहले से खाता है?',
-        signInInstead: 'साइन इन करें',
-      },
-      te: {
-        signinTitle: 'తిరిగి స్వాగతం',
-        signinSub: 'AI ఇన్వెంటరీ ప్లాంట్ కార్యకలాపాల కోసం సైన్ ఇన్ చేయండి',
-        signinBtn: 'సైన్ ఇన్',
-        signupTitle: 'ఖాతా సృష్టించండి',
-        signupSub: 'FactoryGuard AI కోసం అధీకృత ప్లాంట్ ఖాతా నమోదు చేయండి',
-        signupBtn: 'ఖాతా సృష్టించండి',
-        noAccount: 'ఖాతా లేదా?',
-        createOne: 'కొత్తది సృష్టించండి',
-        hasAccount: 'ఇప్పటికే ఖాతా ఉందా?',
-        signInInstead: 'సైన్ ఇన్ చేయండి',
-      },
-      ta: {
-        signinTitle: 'மீண்டும் வருக',
-        signinSub: 'AI இன்வென்டரி ஆலை செயல்பாடுகளுக்கு உள்நுழையவும்',
-        signinBtn: 'உள்நுழைய',
-        signupTitle: 'கணக்கை உருவாக்கவும்',
-        signupSub: 'FactoryGuard AI-க்கு அங்கீகரிக்கப்பட்ட ஆலை கணக்கை பதிவு செய்யவும்',
-        signupBtn: 'கணக்கை உருவாக்கவும்',
-        noAccount: 'கணக்கு இல்லையா?',
-        createOne: 'புதியது உருவாக்கவும்',
-        hasAccount: 'ஏற்கனவே கணக்கு உள்ளதா?',
-        signInInstead: 'உள்நுழையவும்',
-      },
-    };
-
     let currentMode = 'signin';
     let currentRole = 'worker';
-    let currentLang = 'en';
+    let currentLang = window.FG_I18N ? window.FG_I18N.getSavedLanguage() : 'en';
 
     function resolveInitialMode() {
       const params = new URLSearchParams(window.location.search);
@@ -547,28 +503,38 @@
     }
 
     function applyLanguage(lang) {
-      currentLang = I18N[lang] ? lang : 'en';
-      const t = I18N[currentLang];
-      document.getElementById('signin-btn-text').textContent = t.signinBtn;
-      document.getElementById('signup-btn-text').textContent = t.signupBtn;
-      document.getElementById('signin-footer-prompt').textContent = t.noAccount;
-      document.getElementById('to-signup-btn').textContent = t.createOne;
-      document.getElementById('signup-footer-prompt').textContent = t.hasAccount;
-      document.getElementById('to-signin-btn').textContent = t.signInInstead;
+      if (window.FG_I18N) {
+        currentLang = window.FG_I18N.saveLanguage(lang);
+      } else {
+        currentLang = lang || 'en';
+      }
+      const sel = document.getElementById('languageSelector');
+      if (sel && sel.value !== currentLang) sel.value = currentLang;
+
+      const tFn = (k) => (window.FG_I18N ? window.FG_I18N.t(k, currentLang) : k);
+      document.getElementById('signin-btn-text').textContent = tFn('signinBtn');
+      document.getElementById('signup-btn-text').textContent = tFn('signupBtn');
+      document.getElementById('signin-footer-prompt').textContent = tFn('noAccount');
+      document.getElementById('to-signup-btn').textContent = tFn('createOne');
+      document.getElementById('signup-footer-prompt').textContent = tFn('hasAccount');
+      document.getElementById('to-signin-btn').textContent = tFn('signInInstead');
       updateModeText();
+      if (window.FG_I18N) {
+        window.FG_I18N.translateElementTree(document.body, currentLang);
+      }
     }
 
     function updateModeText() {
-      const t = I18N[currentLang] || I18N.en;
+      const tFn = (k) => (window.FG_I18N ? window.FG_I18N.t(k, currentLang) : k);
       const heading = document.getElementById('auth-heading');
       const subtitle = document.getElementById('auth-subtitle');
       if (currentMode === 'signup') {
-        heading.textContent = t.signupTitle;
-        subtitle.textContent = t.signupSub;
+        heading.textContent = tFn('signupTitle');
+        subtitle.textContent = tFn('signupSub');
         document.title = 'AI Inventory Management // FactoryGuard AI — Create Account';
       } else {
-        heading.textContent = t.signinTitle;
-        subtitle.textContent = t.signinSub;
+        heading.textContent = tFn('signinTitle');
+        subtitle.textContent = tFn('signinSub');
         document.title = 'AI Inventory Management // FactoryGuard AI — Sign In';
       }
     }
@@ -855,6 +821,11 @@
     initFintechCanvas();
     setRole('worker');
     setAuthMode(resolveInitialMode(), false);
+    if (window.FG_I18N) {
+      window.FG_I18N.populateLanguageSelect(document.getElementById('languageSelector'), currentLang);
+      applyLanguage(currentLang);
+      window.FG_I18N.initParallaxAndGlowFX();
+    }
 
     function applyDemoCode(kind) {
       if (kind === 'factory') {

@@ -611,3 +611,30 @@ test('10. Global Real-Time Sync (SSE /api/events), Chatbot "Machine 16 is not wo
   const afterResolve = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
   assert.equal(afterResolve.body.machines.find((m) => m.id === 'M-16').operationalStatus, 'Online');
 });
+
+test('11. 10-Language Localization Bundle (/fg-i18n-fx.js), Post-Login Switcher & Parallax UI Hooks', async () => {
+  const fxRes = await fetch(`${baseUrl}/fg-i18n-fx.js`);
+  assert.equal(fxRes.status, 200);
+  const fxJs = await fxRes.text();
+  for (const langCode of ['en', 'hi', 'te', 'ta', 'kn', 'ml', 'or', 'mr', 'bn', 'gu']) {
+    assert.ok(fxJs.includes(`${langCode}:`), `Missing language entry for ${langCode}`);
+  }
+  assert.ok(fxJs.includes('initParallaxAndGlowFX'));
+  assert.ok(fxJs.includes('translateElementTree'));
+
+  const authHtml = await fetch(`${baseUrl}/signin`).then((r) => r.text());
+  assert.ok(authHtml.includes('id="languageSelector"'));
+  assert.ok(authHtml.includes('/fg-i18n-fx.js'));
+  assert.ok(authHtml.includes('value="gu"'));
+
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+  });
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
+  assert.ok(dashHtml.includes('id="hud-lang-select"'));
+  assert.ok(dashHtml.includes('applyDashboardLanguage'));
+  assert.ok(dashHtml.includes('/fg-i18n-fx.js'));
+  assert.ok(dashHtml.includes('value="or"'));
+});

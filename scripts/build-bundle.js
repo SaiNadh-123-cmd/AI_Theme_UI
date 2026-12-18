@@ -7,6 +7,7 @@ const FILES = [
   'factoryguard.html',
   'synthesis_matured_ai_application_shell.html',
   'data/factoryguard_edge_cases.csv',
+  'public/fg-i18n-fx.js',
 ];
 
 const bundle = {};

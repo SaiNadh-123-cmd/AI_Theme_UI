@@ -20,6 +20,7 @@ const AUTH_HTML_PATH = path.join(__dirname, '..', 'auth.html');
 const DASHBOARD_HTML_PATH = path.join(__dirname, '..', 'factoryguard.html');
 const SHELL_HTML_PATH = path.join(__dirname, '..', 'synthesis_matured_ai_application_shell.html');
 const EDGE_CSV_PATH = path.join(__dirname, '..', 'data', 'factoryguard_edge_cases.csv');
+const FG_FX_JS_PATH = path.join(__dirname, '..', 'public', 'fg-i18n-fx.js');
 
 let HTML_FALLBACK_BUNDLE = null;
 try {
@@ -291,6 +292,12 @@ app.get('/api/health', async (_req, res) => {
 });
 
 app.get('/favicon.ico', (_req, res) => res.status(204).end());
+
+app.get('/fg-i18n-fx.js', (_req, res) => {
+  const js = readBundledFile(FG_FX_JS_PATH, 'public/fg-i18n-fx.js');
+  if (!js) return res.status(404).send('// fg-i18n-fx.js not found');
+  return res.type('application/javascript').send(js);
+});
 
 app.get(['/signin', '/signup'], (_req, res) => {
   const html = readBundledFile(AUTH_HTML_PATH, 'auth.html');

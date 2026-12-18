@@ -3,7 +3,7 @@
   "version": 2,
   "functions": {
     "api/index.js": {
-      "includeFiles": "{auth.html,factoryguard.html,synthesis_matured_ai_application_shell.html,data/**,db/**,src/**}"
+      "includeFiles": "{auth.html,factoryguard.html,synthesis_matured_ai_application_shell.html,data/**,db/**,src/**,public/**}"
     }
   },
   "rewrites": [

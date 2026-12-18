@@ -12,6 +12,7 @@
 
   <!-- Tailwind CSS via CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/fg-i18n-fx.js"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -258,8 +259,26 @@
         <span class="font-mono text-[10px] sm:text-[11px] tracking-[0.16em] uppercase text-ivory font-semibold">Worker Operations Overview</span>
       </div>
 
-      <!-- Right: SFX, Inspect 3D, Theme Adapter, User Badge & Sign Out -->
+      <!-- Right: Language Switcher, SFX, Inspect 3D, Theme Adapter, User Badge & Sign Out -->
       <div class="order-2 lg:order-3 pointer-events-auto flex items-center gap-1.5 shrink-0">
+        <div id="hud-lang-wrap" data-i18n-skip="true" class="ui-layer ui-fade-target flex items-center gap-1.5 glass-panel px-2.5 py-1.5 rounded-full font-mono text-[10px] text-ivory hover:border-white/30">
+          <svg class="w-3.5 h-3.5 accent-text shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
+          </svg>
+          <select id="hud-lang-select" onchange="applyDashboardLanguage(this.value)" aria-label="Language Selector" class="bg-transparent text-[10px] sm:text-[11px] font-medium text-ivory focus:outline-none cursor-pointer max-w-[96px] sm:max-w-[126px]">
+            <option value="en" class="bg-slate-950 text-white">English</option>
+            <option value="hi" class="bg-slate-950 text-white">हिन्दी (Hindi)</option>
+            <option value="te" class="bg-slate-950 text-white">తెలుగు (Telugu)</option>
+            <option value="ta" class="bg-slate-950 text-white">தமிழ் (Tamil)</option>
+            <option value="kn" class="bg-slate-950 text-white">ಕನ್ನಡ (Kannada)</option>
+            <option value="ml" class="bg-slate-950 text-white">മലയാളം (Malayalam)</option>
+            <option value="or" class="bg-slate-950 text-white">ଓଡ଼ିଆ (Odia)</option>
+            <option value="mr" class="bg-slate-950 text-white">मराठी (Marathi)</option>
+            <option value="bn" class="bg-slate-950 text-white">বাংলা (Bengali)</option>
+            <option value="gu" class="bg-slate-950 text-white">ગુજરાતી (Gujarati)</option>
+          </select>
+        </div>
+
         <button id="btn-sfx" onclick="toggleSFX()" class="ui-layer ui-fade-target hidden 2xl:flex items-center gap-1.5 glass-panel px-2.5 py-1.5 rounded-full font-mono text-[10px] tracking-widest uppercase text-[#CBD5E1] hover:text-ivory whitespace-nowrap">
           <span id="sfx-dot" class="w-1.5 h-1.5 rounded-full bg-white/30"></span>
           <span id="sfx-label">SFX: OFF</span>
@@ -288,7 +307,7 @@
   </header>
 
   <!-- MAIN SPATIAL VIEWPORT CONTAINER -->
-  <main class="relative z-20 ui-layer ui-fade-target flex-1 flex flex-col justify-start pt-28 md:pt-20 pb-8 px-4 sm:px-8">
+  <main class="relative z-20 ui-layer ui-fade-target flex-1 flex flex-col justify-start pt-32 lg:pt-24 pb-8 px-4 sm:px-8">
     <div class="max-w-7xl w-full mx-auto space-y-5">
 
       <!-- 12-Module Spatial Pill Strip (Visible for Manager & Supervisor only) -->
@@ -396,6 +415,7 @@
 
     const uiState = {
       activeThemeKey: 'synthesis',
+      language: window.FG_I18N ? window.FG_I18N.getSavedLanguage() : 'en',
       bgMode: 0,
       inspectMode: false,
       sfxEnabled: false,
@@ -957,10 +977,26 @@
       await renderActiveModule();
     }
 
+    function applyDashboardLanguage(lang) {
+      const code = window.FG_I18N ? window.FG_I18N.saveLanguage(lang) : (lang || 'en');
+      uiState.language = code;
+      if (appState) appState.language = code;
+      const sel = document.getElementById('hud-lang-select');
+      if (sel && sel.value !== code) sel.value = code;
+
+      if (window.FG_I18N) {
+        ['header', '#module-strip-wrap', '#module-root', '#stock-demand-widget', '#theme-drawer', 'footer'].forEach((s) => {
+          const el = document.querySelector(s);
+          if (el) window.FG_I18N.translateElementTree(el, code);
+        });
+      }
+    }
+
     async function renderActiveModule() {
       const root = document.getElementById('module-root');
       if (appState.user.role === 'worker' || activeModule === 'worker') {
         root.innerHTML = renderWorkerDashboard();
+        applyDashboardLanguage(uiState.language);
         return;
       }
       switch (activeModule) {
@@ -988,6 +1024,7 @@
           break;
         case 'settings': root.innerHTML = renderSettingsModule(); break;
       }
+      applyDashboardLanguage(uiState.language);
     }
 
     // 1. EXECUTIVE OVERVIEW (Clear Workforce Counts + Machine-Worker Map 1..20+ + Current & Tata Live Demand API + AI Auto-Decisions)
@@ -2862,6 +2899,9 @@
       }
       if (bodyEl) bodyEl.style.display = s.collapsed ? 'none' : 'block';
       if (toggleBtn) toggleBtn.innerHTML = s.collapsed ? '+' : '&minus;';
+      if (window.FG_I18N && uiState.language !== 'en') {
+        window.FG_I18N.translateElementTree(widget, uiState.language);
+      }
     }
 
     async function refreshStockWidget() {
@@ -3017,6 +3057,12 @@
       clock = typeof THREE !== 'undefined' ? new THREE.Clock() : null;
       if (typeof THREE !== 'undefined') initWebGL();
       applyTheme(savedTheme, true);
+      if (window.FG_I18N) {
+        uiState.language = window.FG_I18N.getSavedLanguage();
+        window.FG_I18N.populateLanguageSelect(document.getElementById('hud-lang-select'), uiState.language);
+        window.FG_I18N.initParallaxAndGlowFX();
+        applyDashboardLanguage(uiState.language);
+      }
       initCustomCursorAndOrbit();
       animateWebGL();
       refreshState()
