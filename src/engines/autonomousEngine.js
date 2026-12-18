@@ -272,6 +272,39 @@ async function rebalanceLiveDemand(state, { orderId, newDemandUnits, reason }) {
   return { demandItem, adjustedMachines, aiNote };
 }
 
+const SPECIALTY_ALIAS_MAP = {
+  Fabricator: ['Fabricator'],
+  Electrician: ['Electrician'],
+  'Mechanical Technician': ['Mechanical Technician', 'Maintenance Tech', 'CNC Operator'],
+  'Hydraulics Specialist': ['Hydraulics Specialist', 'Maintenance Tech'],
+  Welder: ['Welder', 'Fabricator'],
+  'Quality Inspector': ['Quality Inspector', 'QA Inspector'],
+};
+
+function findSpecialistWorkerForDispatch(state, requiredSpecialty, excludeEmployeeIds = []) {
+  const excluded = new Set((excludeEmployeeIds || []).map(String));
+  const workers = state.workers || [];
+  const activeShift = state.activeShift || 'Day';
+  const aliases = SPECIALTY_ALIAS_MAP[requiredSpecialty] || [requiredSpecialty, 'Mechanical Technician'];
+
+  for (const skillName of aliases) {
+    const exactShiftAvailable = workers.find(
+      (w) => !excluded.has(w.employeeId) && w.skill === skillName && w.shift === activeShift && w.availability !== 'Unavailable'
+    );
+    if (exactShiftAvailable) return exactShiftAvailable;
+
+    const anyAvailable = workers.find(
+      (w) => !excluded.has(w.employeeId) && w.skill === skillName && w.availability !== 'Unavailable'
+    );
+    if (anyAvailable) return anyAvailable;
+
+    const anyMatchingSkill = workers.find((w) => !excluded.has(w.employeeId) && w.skill === skillName);
+    if (anyMatchingSkill) return anyMatchingSkill;
+  }
+
+  return workers.find((w) => !excluded.has(w.employeeId) && w.availability !== 'Unavailable') || null;
+}
+
 async function processTechnicianQueryUpdate(state, { query, submittedBy, employeeId, senderRole = 'worker', senderSector = null }) {
   const existingMax = Math.max(
     20,
@@ -288,6 +321,7 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
   const restoredMachines = [];
   const createdIncidents = [];
   const createdEscalations = [];
+  const createdDispatches = [];
 
   function findMachineByRef(ref) {
     const clean = String(ref || '').trim().toUpperCase();
@@ -303,6 +337,7 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
   // Handle machine breakdown / "Machine 16 is not working" immediately across all views & escalations
   if (!Array.isArray(state.machineIncidents)) state.machineIncidents = [];
   if (!Array.isArray(state.escalations)) state.escalations = [];
+  if (!Array.isArray(state.workerDispatches)) state.workerDispatches = [];
   if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
   if (!Array.isArray(state.notifications)) state.notifications = [];
 
@@ -382,6 +417,67 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
         createdAt: now,
       });
     });
+
+    const specialty = analysis.requiredSpecialty || 'Mechanical Technician';
+    const specialist = findSpecialistWorkerForDispatch(state, specialty, []);
+    if (specialist) {
+      const dispatchId = `DSP-${Date.now().toString().slice(-5)}-${m.machineNumber || m.id}`;
+      const dispatch = {
+        dispatchId,
+        factoryCode: state.factoryCode,
+        machineId: m.id,
+        machineNumber: m.machineNumber,
+        machineName: m.name,
+        sector: m.sector,
+        orderId: m.assignedOrderId || 'ORD-4082',
+        requiredSpecialty: specialty,
+        assignedWorkerId: specialist.employeeId,
+        assignedWorkerName: specialist.fullName,
+        assignedWorkerSkill: specialist.skill,
+        issueSummary: query,
+        promptMessage: `Urgent dispatch: You are requested to report to ${m.id} (${m.name}) to resolve this ${specialty.toLowerCase()} issue.`,
+        status: 'Pending',
+        reportedBy: `${submittedBy} (${senderRole})`,
+        escalationId: escId,
+        incidentId: incId,
+        declineReason: null,
+        declinedByIds: [],
+        createdAt: now,
+        updatedAt: now,
+        history: [{
+          status: 'Pending',
+          actor: `${submittedBy} (${senderRole})`,
+          at: now,
+          note: `Auto-dispatched ${specialty} ${specialist.fullName} (${specialist.employeeId}) for ${m.id}.`,
+        }],
+      };
+      state.workerDispatches.unshift(dispatch);
+      createdDispatches.push(dispatch);
+
+      state.notifications.unshift({
+        notificationId: `NTF-DSP-${Date.now().toString().slice(-4)}-${specialist.employeeId}`,
+        factoryCode: state.factoryCode,
+        targetEmployeeIds: [specialist.employeeId],
+        dispatchId,
+        machineId: m.id,
+        title: `URGENT DISPATCH: ${m.id} (${specialty})`,
+        message: dispatch.promptMessage,
+        source: 'SPECIALIST_WORKER_DISPATCH',
+        createdAt: now,
+      });
+
+      state.managerNotifications.unshift({
+        id: `MNF-DSP-${Date.now().toString().slice(-5)}-${specialist.employeeId}`,
+        type: 'WORKER_DISPATCH_SENT',
+        severity: 'High',
+        dispatchId,
+        machineId: m.id,
+        title: `Specialist Dispatched: ${specialist.fullName} (${specialty}) -> ${m.id}`,
+        message: `Auto-routed ${m.id} issue to ${specialist.employeeId} (${specialist.skill}). Awaiting Accept & Go / Reject.`,
+        verified: false,
+        createdAt: now,
+      });
+    }
   }
 
   for (const ref of analysis.restoredMachines || []) {
@@ -584,6 +680,14 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
     restoredMachines,
     createdIncidents: createdIncidents.map((i) => ({ incidentId: i.incidentId, machineId: i.machineId, status: i.status })),
     createdEscalations: createdEscalations.map((e) => ({ escalationId: e.escalationId, machineId: e.machineId, status: e.status })),
+    createdDispatches: createdDispatches.map((d) => ({
+      dispatchId: d.dispatchId,
+      machineId: d.machineId,
+      requiredSpecialty: d.requiredSpecialty,
+      assignedWorkerId: d.assignedWorkerId,
+      assignedWorkerName: d.assignedWorkerName,
+      status: d.status,
+    })),
     updatedAssignments,
     demandDeltaUnits: totalDemandAddedUnits,
     demandDeltaPct: analysis.demandIncreasePct || 0,
@@ -783,4 +887,5 @@ module.exports = {
   rebalanceLiveDemand,
   processTechnicianQueryUpdate,
   computeCsvFuturePredictions,
+  findSpecialistWorkerForDispatch,
 };

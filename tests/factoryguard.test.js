@@ -638,3 +638,106 @@ test('11. 10-Language Localization Bundle (/fg-i18n-fx.js), Post-Login Switcher 
   assert.ok(dashHtml.includes('/fg-i18n-fx.js'));
   assert.ok(dashHtml.includes('value="or"'));
 });
+
+test('12. 6-Role Demo Directory, Supervisor Issue->Specialist Auto-Dispatch, Worker Accept & Go / Reject & Reassign', async () => {
+  const demoDir = await httpJson('/api/auth/demo-workers');
+  assert.equal(demoDir.status, 200);
+  assert.equal(demoDir.body.workers.length, 6);
+  const expectedRoles = ['Fabricator', 'Electrician', 'Mechanical Technician', 'Hydraulics Specialist', 'Welder', 'Quality Inspector'];
+  for (const r of expectedRoles) {
+    assert.ok(demoDir.body.workers.some((w) => w.roleLabel === r), `Missing demo role ${r}`);
+  }
+
+  const authHtml = await fetch(`${baseUrl}/signin`).then((r) => r.text());
+  assert.ok(authHtml.includes('id="demo-worker-credentials"'));
+  for (const r of expectedRoles) {
+    assert.ok(authHtml.includes(r), `Expected ${r} in top-left demo worker table`);
+  }
+
+  // Verify all 6 specialist demo credentials can sign in immediately
+  const cookiesById = {};
+  for (const w of demoDir.body.workers) {
+    const login = await httpJson('/api/auth/signin', {
+      method: 'POST',
+      body: JSON.stringify({ role: 'worker', employeeId: w.employeeId, password: w.password }),
+    });
+    assert.equal(login.status, 200, `Expected 200 login for ${w.employeeId}`);
+    cookiesById[w.employeeId] = login.headers.get('set-cookie').split(';')[0];
+  }
+
+  const supIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', identifier: 'sup.floor@tcs-plant.in', password: 'suppassword' }),
+  });
+  const supCookie = supIn.headers.get('set-cookie').split(';')[0];
+
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+  });
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  // Supervisor logs welding issue on Machine 16 -> routes specifically to Welder EMP-120
+  const chatWeld = await httpJson('/api/supervisor/chat', {
+    method: 'POST',
+    headers: { Cookie: supCookie },
+    body: JSON.stringify({ message: 'Machine 16 has a welding seam issue' }),
+  });
+  assert.equal(chatWeld.status, 201);
+  assert.equal(chatWeld.body.queryRecord.analysis.requiredSpecialty, 'Welder');
+  assert.ok(chatWeld.body.queryRecord.createdDispatches.length >= 1);
+  const dsp = chatWeld.body.queryRecord.createdDispatches[0];
+  assert.equal(dsp.assignedWorkerId, 'EMP-120');
+  assert.equal(dsp.machineId, 'M-16');
+
+  // EMP-120 sees actionable dispatch on Worker view
+  const emp120State = await httpJson('/api/state', { headers: { Cookie: cookiesById['EMP-120'] } });
+  const visibleDsp = emp120State.body.workerView.dispatches.find((d) => d.dispatchId === dsp.dispatchId);
+  assert.ok(visibleDsp, 'Expected dispatch visible to Welder EMP-120');
+  assert.equal(visibleDsp.status, 'Pending');
+
+  // EMP-120 rejects dispatch with reason -> Manager notified -> Supervisor reassigns -> replacement Accepts & Goes
+  const rejRes = await httpJson(`/api/dispatches/${dsp.dispatchId}/respond`, {
+    method: 'POST',
+    headers: { Cookie: cookiesById['EMP-120'] },
+    body: JSON.stringify({ decision: 'reject', reason: 'Busy on plasma weld cell' }),
+  });
+  assert.equal(rejRes.status, 200);
+  assert.equal(rejRes.body.dispatch.status, 'Declined');
+  assert.equal(rejRes.body.dispatch.declineReason, 'Busy on plasma weld cell');
+
+  const mgrAfterRej = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.ok(mgrAfterRej.body.managerNotifications.some((n) => n.type === 'WORKER_DISPATCH_REJECTED' && n.dispatchId === dsp.dispatchId));
+
+  // Supervisor reassigns declined dispatch
+  const reass = await httpJson(`/api/dispatches/${dsp.dispatchId}/reassign`, {
+    method: 'POST',
+    headers: { Cookie: supCookie },
+    body: JSON.stringify({}),
+  });
+  assert.equal(reass.status, 200);
+  const nextWorkerId = reass.body.dispatch.assignedWorkerId;
+  assert.notEqual(nextWorkerId, 'EMP-120');
+  assert.equal(reass.body.dispatch.status, 'Pending');
+
+  // Replacement worker clicks Accept & Go
+  const accRes = await httpJson(`/api/dispatches/${dsp.dispatchId}/respond`, {
+    method: 'POST',
+    headers: { Cookie: cookiesById[nextWorkerId] || supCookie },
+    body: JSON.stringify({ decision: 'accept' }),
+  });
+  assert.equal(accRes.status, 200);
+  assert.equal(accRes.body.dispatch.status, 'Accepted / In Progress');
+
+  const mgrFinal = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.ok(mgrFinal.body.managerNotifications.some((n) => n.type === 'WORKER_DISPATCH_ACCEPTED' && n.dispatchId === dsp.dispatchId));
+
+  // Verify Hydraulics Specialist routing as well
+  const chatHyd = await httpJson('/api/supervisor/chat', {
+    method: 'POST',
+    headers: { Cookie: supCookie },
+    body: JSON.stringify({ message: 'Machine 12 has a hydraulic oil leak' }),
+  });
+  assert.equal(chatHyd.status, 201);
+  assert.equal(chatHyd.body.queryRecord.createdDispatches[0].assignedWorkerId, 'EMP-129');
+});

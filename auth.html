@@ -173,6 +173,32 @@
     </div>
   </div>
 
+  <!-- Top-Left Sample Worker Credentials Table (Demo Directory) -->
+  <div id="demo-worker-credentials" class="fixed top-11 left-3 sm:left-4 z-30 w-[335px] sm:w-[395px] max-w-[calc(100vw-1.5rem)] rounded-xl bg-slate-950/92 backdrop-blur-xl border border-slate-700/70 shadow-2xl overflow-hidden">
+    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800/80 bg-slate-900/80">
+      <div class="flex items-center gap-2">
+        <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
+        <span class="text-[11px] font-bold uppercase tracking-wider text-cyan-300">Sample Worker Logins (6 Roles)</span>
+      </div>
+      <button type="button" id="toggle-demo-workers-btn" onclick="toggleDemoWorkerTable()" class="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+        Hide
+      </button>
+    </div>
+    <div id="demo-worker-table-body" class="overflow-x-auto max-h-60">
+      <table class="w-full text-left border-collapse text-[11px]">
+        <thead>
+          <tr class="border-b border-slate-800/90 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-900/50">
+            <th class="py-1.5 px-2.5 font-semibold">Worker Role / Specialty</th>
+            <th class="py-1.5 px-2 font-semibold">Emp ID</th>
+            <th class="py-1.5 px-2 font-semibold">Password</th>
+            <th class="py-1.5 px-2 text-right font-semibold">Quick Copy</th>
+          </tr>
+        </thead>
+        <tbody id="demo-worker-rows" class="divide-y divide-slate-800/60"></tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- Top-Right Language Selector -->
   <div class="fixed top-11 right-4 sm:right-6 z-30">
     <div class="auth-lang-pill inline-flex items-center gap-2 px-3 py-1.5 rounded-xl">
@@ -198,7 +224,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
 
       <!-- Left Column (lg:col-span-7): AI Inventory Management Showcase & 3 Floating HUD Cards -->
-      <section id="auth-hero-col" class="hidden lg:flex lg:col-span-7 flex-col space-y-7">
+      <section id="auth-hero-col" class="hidden lg:flex lg:col-span-7 flex-col space-y-7 lg:mt-48 2xl:mt-0 transition-all duration-300">
         <div class="flex items-start gap-5">
           <!-- 96x96 White Card with Theme Logo -->
           <div class="showcase-logo-card w-24 h-24 shrink-0 rounded-2xl flex items-center justify-center p-1.5 overflow-hidden">
@@ -818,7 +844,64 @@
       })();
     }
 
+    const DEMO_WORKER_DIRECTORY = [
+      { specialty: 'Fabricator', employeeId: 'EMP-101', password: 'worker101' },
+      { specialty: 'Electrician', employeeId: 'EMP-102', password: 'worker102' },
+      { specialty: 'Mechanical Technician', employeeId: 'EMP-112', password: 'worker112' },
+      { specialty: 'Hydraulics Specialist', employeeId: 'EMP-129', password: 'worker129' },
+      { specialty: 'Welder', employeeId: 'EMP-120', password: 'worker120' },
+      { specialty: 'Quality Inspector', employeeId: 'EMP-107', password: 'worker107' },
+    ];
+
+    function renderDemoWorkerTable() {
+      const tbody = document.getElementById('demo-worker-rows');
+      if (!tbody) return;
+      tbody.innerHTML = DEMO_WORKER_DIRECTORY.map((w) => `
+        <tr class="hover:bg-slate-900/75 transition">
+          <td class="py-1.5 px-2.5 text-slate-100 font-medium whitespace-nowrap">${w.specialty}</td>
+          <td class="py-1.5 px-2 font-mono text-cyan-300 font-semibold whitespace-nowrap">${w.employeeId}</td>
+          <td class="py-1.5 px-2 font-mono text-emerald-300 whitespace-nowrap">${w.password}</td>
+          <td class="py-1.5 px-2 text-right whitespace-nowrap">
+            <button type="button" onclick="copyDemoWorkerCred('${w.employeeId}', '${w.password}', this)" class="px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] font-semibold transition" title="Copy credentials & fill sign-in">Copy</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function toggleDemoWorkerTable() {
+      const body = document.getElementById('demo-worker-table-body');
+      const btn = document.getElementById('toggle-demo-workers-btn');
+      const hero = document.getElementById('auth-hero-col');
+      if (!body || !btn) return;
+      const collapsed = body.classList.toggle('hidden');
+      btn.textContent = collapsed ? 'Show' : 'Hide';
+      if (hero) {
+        if (collapsed) hero.classList.remove('lg:mt-48');
+        else hero.classList.add('lg:mt-48');
+      }
+    }
+
+    async function copyDemoWorkerCred(empId, password, btnEl) {
+      setRole('worker');
+      setAuthMode('signin', false);
+      const idEl = document.getElementById('signin-emp-id');
+      const pwEl = document.getElementById('signin-password');
+      if (idEl) idEl.value = empId;
+      if (pwEl) pwEl.value = password;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(`${empId} / ${password}`);
+        }
+      } catch (_) {}
+      if (btnEl) {
+        const orig = btnEl.textContent;
+        btnEl.textContent = 'Copied!';
+        setTimeout(() => { btnEl.textContent = orig; }, 1400);
+      }
+    }
+
     initFintechCanvas();
+    renderDemoWorkerTable();
     setRole('worker');
     setAuthMode(resolveInitialMode(), false);
     if (window.FG_I18N) {

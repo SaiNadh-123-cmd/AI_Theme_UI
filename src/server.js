@@ -2,7 +2,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { StorageManager, verifyPassword } = require('./store');
+const { StorageManager, verifyPassword, DEMO_SPECIALIST_WORKERS } = require('./store');
 const { CSV_TEMPLATE, parseCsvDataset, serializeValidatedCsv } = require('./engines/csvParser');
 const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./engines/riskEngine');
 const { generateExplanation, fetchTataLiveDemandRate } = require('./engines/aiEngine');
@@ -12,6 +12,7 @@ const {
   rebalanceLiveDemand,
   processTechnicianQueryUpdate,
   computeCsvFuturePredictions,
+  findSpecialistWorkerForDispatch,
 } = require('./engines/autonomousEngine');
 const { SCENARIOS } = require('./engines/scenarios');
 
@@ -659,6 +660,9 @@ app.get('/api/state', requireAuth, async (req, res) => {
         ],
         assignedTasks: assignedActions,
         notifications: workerNotifications,
+        dispatches: (state.workerDispatches || []).filter(
+          (d) => d.assignedWorkerId.toLowerCase() === String(workerProfile.employeeId || '').toLowerCase()
+        ),
         activeRequests: (state.workforceRequests || []).filter((wr) =>
           wr.eligibleEmployeeIds.includes(workerProfile.employeeId)
         ),
@@ -733,6 +737,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
     sectorIssues: (state.sectorIssues || []).filter((i) => !assignedSector || i.sector === assignedSector),
     actions: state.actions,
     escalations: state.escalations,
+    workerDispatches: state.workerDispatches || [],
     businessImpact: computeBusinessImpact(state, evaluation),
     auditLogs: await store.getAuditLogs(factoryCode, 25),
   });
@@ -1956,6 +1961,205 @@ app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'su
   });
 
   res.json({ ok: true, parsed, report, isCustomCsvSchema });
+});
+
+// =========================================================================
+// WORKER SPECIALIST DISPATCH & DEMO DIRECTORY ENDPOINTS
+// =========================================================================
+app.get('/api/auth/demo-workers', (_req, res) => {
+  res.json({
+    workers: DEMO_SPECIALIST_WORKERS.map((w) => ({
+      roleLabel: w.skill,
+      employeeId: w.employeeId,
+      fullName: w.fullName,
+      password: w.password,
+      sector: w.sector,
+      shift: w.shift,
+    })),
+  });
+});
+
+app.post('/api/dispatches/:id/respond', requireAuth, async (req, res) => {
+  const dispatchId = req.params.id;
+  const decisionRaw = String(req.body?.decision || '').trim().toLowerCase();
+  const reason = String(req.body?.reason || '').trim();
+  if (!['accept', 'reject'].includes(decisionRaw)) {
+    return res.status(400).json({ error: 'decision must be "accept" or "reject".' });
+  }
+
+  const state = await store.getFactoryState(req.user.factory_code);
+  if (!Array.isArray(state.workerDispatches)) state.workerDispatches = [];
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  if (!Array.isArray(state.notifications)) state.notifications = [];
+
+  const dispatch = state.workerDispatches.find((d) => d.dispatchId === dispatchId);
+  if (!dispatch) return res.status(404).json({ error: `Dispatch ${dispatchId} not found.` });
+
+  if (
+    req.user.role === 'worker' &&
+    String(dispatch.assignedWorkerId || '').toLowerCase() !== String(req.user.employee_id || '').toLowerCase()
+  ) {
+    return res.status(403).json({ error: 'Workers may only respond to dispatches assigned to their own Employee ID.' });
+  }
+
+  const now = new Date().toISOString();
+  const actorLabel = `${req.user.full_name} (${req.user.employee_id || req.user.email || req.user.role})`;
+  const workerRec = (state.workers || []).find(
+    (w) => w.employeeId.toLowerCase() === String(dispatch.assignedWorkerId || '').toLowerCase()
+  );
+
+  if (decisionRaw === 'accept') {
+    dispatch.status = 'Accepted / In Progress';
+    dispatch.acceptedAt = now;
+    dispatch.updatedAt = now;
+    dispatch.declineReason = null;
+    if (workerRec) {
+      workerRec.availability = 'Assigned';
+      workerRec.assignedMachineId = dispatch.machineId;
+      workerRec.assignedTaskId = dispatch.dispatchId;
+    }
+    const machine = (state.machines || []).find((m) => m.id === dispatch.machineId);
+    if (machine) {
+      if (!Array.isArray(machine.assignedMembers)) machine.assignedMembers = [];
+      if (!machine.assignedMembers.includes(dispatch.assignedWorkerId)) {
+        machine.assignedMembers.push(dispatch.assignedWorkerId);
+      }
+      machine.updatedAt = now;
+    }
+    dispatch.history = Array.isArray(dispatch.history) ? dispatch.history : [];
+    dispatch.history.push({
+      status: 'Accepted / In Progress',
+      actor: actorLabel,
+      at: now,
+      note: `Accepted urgent dispatch and proceeding to ${dispatch.machineId}.`,
+    });
+    const esc = (state.escalations || []).find((e) => e.escalationId === dispatch.escalationId);
+    if (esc) {
+      esc.notes = Array.isArray(esc.notes) ? esc.notes : [];
+      esc.notes.push({ actor: actorLabel, at: now, note: `Dispatch ${dispatch.dispatchId} accepted (${dispatch.requiredSpecialty} en route to ${dispatch.machineId}).` });
+    }
+    state.managerNotifications.unshift({
+      id: `MNF-ACC-${Date.now().toString().slice(-5)}`,
+      type: 'WORKER_DISPATCH_ACCEPTED',
+      severity: 'Nominal',
+      dispatchId: dispatch.dispatchId,
+      machineId: dispatch.machineId,
+      title: `Worker Accepted Dispatch: ${dispatch.assignedWorkerName} -> ${dispatch.machineId}`,
+      message: `${actorLabel} accepted ${dispatch.dispatchId} (${dispatch.requiredSpecialty}) and is In Progress on ${dispatch.machineId}.`,
+      verified: true,
+      createdAt: now,
+    });
+  } else {
+    const cleanReason = reason || 'Currently occupied / unable to attend';
+    dispatch.status = 'Declined';
+    dispatch.declineReason = cleanReason;
+    dispatch.updatedAt = now;
+    dispatch.declinedByIds = [...new Set([...(dispatch.declinedByIds || []), dispatch.assignedWorkerId])];
+    dispatch.history = Array.isArray(dispatch.history) ? dispatch.history : [];
+    dispatch.history.push({
+      status: 'Declined',
+      actor: actorLabel,
+      at: now,
+      note: `Declined dispatch. Reason: ${cleanReason}`,
+    });
+    state.managerNotifications.unshift({
+      id: `MNF-REJ-${Date.now().toString().slice(-5)}`,
+      type: 'WORKER_DISPATCH_REJECTED',
+      severity: 'High',
+      dispatchId: dispatch.dispatchId,
+      machineId: dispatch.machineId,
+      title: `Worker Declined Dispatch: ${dispatch.assignedWorkerName} (${dispatch.requiredSpecialty})`,
+      message: `${actorLabel} rejected dispatch ${dispatch.dispatchId} for ${dispatch.machineId}. Reason: "${cleanReason}". Reassignment required.`,
+      verified: false,
+      createdAt: now,
+    });
+  }
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.employee_id || req.user.email,
+    eventType: decisionRaw === 'accept' ? 'WORKER_DISPATCH_ACCEPTED' : 'WORKER_DISPATCH_REJECTED',
+    details: { dispatchId: dispatch.dispatchId, machineId: dispatch.machineId, status: dispatch.status, reason: dispatch.declineReason },
+  });
+
+  res.json({ ok: true, dispatch });
+});
+
+app.post('/api/dispatches/:id/reassign', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const dispatchId = req.params.id;
+  const targetEmployeeId = String(req.body?.targetEmployeeId || '').trim();
+  const state = await store.getFactoryState(req.user.factory_code);
+  if (!Array.isArray(state.workerDispatches)) state.workerDispatches = [];
+  if (!Array.isArray(state.notifications)) state.notifications = [];
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+
+  const dispatch = state.workerDispatches.find((d) => d.dispatchId === dispatchId);
+  if (!dispatch) return res.status(404).json({ error: `Dispatch ${dispatchId} not found.` });
+
+  const excluded = [...new Set([...(dispatch.declinedByIds || []), dispatch.assignedWorkerId])];
+  const candidate = targetEmployeeId
+    ? (state.workers || []).find((w) => w.employeeId.toLowerCase() === targetEmployeeId.toLowerCase())
+    : findSpecialistWorkerForDispatch(state, dispatch.requiredSpecialty, excluded);
+
+  if (!candidate) {
+    return res.status(409).json({ error: `No replacement specialist available for ${dispatch.requiredSpecialty}.` });
+  }
+
+  const now = new Date().toISOString();
+  const actorLabel = `${req.user.full_name} (${req.user.role})`;
+  dispatch.assignedWorkerId = candidate.employeeId;
+  dispatch.assignedWorkerName = candidate.fullName;
+  dispatch.assignedWorkerSkill = candidate.skill;
+  dispatch.status = 'Pending';
+  dispatch.declineReason = null;
+  dispatch.updatedAt = now;
+  dispatch.promptMessage = `Urgent dispatch (Reassigned): You are requested to report to ${dispatch.machineId} (${dispatch.machineName}) to resolve this ${dispatch.requiredSpecialty.toLowerCase()} issue.`;
+  dispatch.history = Array.isArray(dispatch.history) ? dispatch.history : [];
+  dispatch.history.push({
+    status: 'Pending',
+    actor: actorLabel,
+    at: now,
+    note: `Reassigned to ${candidate.fullName} (${candidate.employeeId} - ${candidate.skill}).`,
+  });
+
+  state.notifications.unshift({
+    notificationId: `NTF-REDSP-${Date.now().toString().slice(-4)}-${candidate.employeeId}`,
+    factoryCode: state.factoryCode,
+    targetEmployeeIds: [candidate.employeeId],
+    dispatchId: dispatch.dispatchId,
+    machineId: dispatch.machineId,
+    title: `URGENT REASSIGNED DISPATCH: ${dispatch.machineId} (${dispatch.requiredSpecialty})`,
+    message: dispatch.promptMessage,
+    source: 'SPECIALIST_WORKER_DISPATCH',
+    createdAt: now,
+  });
+
+  state.managerNotifications.unshift({
+    id: `MNF-REDSP-${Date.now().toString().slice(-5)}`,
+    type: 'WORKER_DISPATCH_REASSIGNED',
+    severity: 'Medium',
+    dispatchId: dispatch.dispatchId,
+    machineId: dispatch.machineId,
+    title: `Dispatch Reassigned: ${candidate.fullName} -> ${dispatch.machineId}`,
+    message: `${actorLabel} reassigned ${dispatch.dispatchId} to ${candidate.fullName} (${candidate.employeeId}, ${candidate.skill}).`,
+    verified: true,
+    createdAt: now,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'WORKER_DISPATCH_REASSIGNED',
+    details: { dispatchId: dispatch.dispatchId, machineId: dispatch.machineId, assignedWorkerId: candidate.employeeId },
+  });
+
+  res.json({ ok: true, dispatch });
 });
 
 app.use(express.static(path.join(ROOT_DIR, 'public')));

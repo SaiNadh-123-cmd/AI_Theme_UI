@@ -216,6 +216,29 @@ async function generateAutonomousDecisionNote(decisionContext) {
   };
 }
 
+const CANONICAL_SPECIALTIES = [
+  'Fabricator',
+  'Electrician',
+  'Mechanical Technician',
+  'Hydraulics Specialist',
+  'Welder',
+  'Quality Inspector',
+];
+
+function detectRequiredSpecialty(query) {
+  const q = String(query || '');
+  const lower = q.toLowerCase();
+  if (/\b(weld(?:ing|er|s)?|plasma\s*weld|seam|torch|solder|braz(?:e|ing))\b/i.test(lower)) return 'Welder';
+  if (/\b(hydraulic(?:s)?|fluid\s*leak|oil\s*leak|pressure\s*drop|valve|cylinder|pump|pneumatic|hose|seal|coolant)\b/i.test(lower)) return 'Hydraulics Specialist';
+  if (/\b(electric(?:al|ian|ity)?|wiring|voltage|circuit|short\s*circuit|breaker|induction|power\s*supply|spark|plc|panel)\b/i.test(lower)) return 'Electrician';
+  if (/\b(quality|defect(?:s|ive)?|inspect(?:ion|or)?|\bqa\b|tolerance|reject(?:s|ion)?|calibrat(?:e|ion)|scrap|metrology|out\s*of\s*spec)\b/i.test(lower)) return 'Quality Inspector';
+  if (/\b(fabricat(?:or|ion|e|ing)?|sheet\s*metal|frame|bracket|stamping|chassis|structur(?:e|al)|bending)\b/i.test(lower)) return 'Fabricator';
+  if (/\b(mechanic(?:al)?|spindle|bearing|gear(?:box)?|rotor|vibrat(?:e|ing|ion)|jam(?:med)?|belt|shaft|axis|alignment|coupling|overheat(?:ing)?|malfunction|broken|not\s+work|isn'?t\s+work|\bdown\b|offline|fail(?:ed|ing|ure)?|issue|problem|fault|repair|maint(?:enance)?)\b/i.test(lower)) {
+    return 'Mechanical Technician';
+  }
+  return null;
+}
+
 function extractMachineStatusEvents(query) {
   const q = String(query || '').trim();
   const lower = q.toLowerCase();
@@ -228,14 +251,16 @@ function extractMachineStatusEvents(query) {
   }
   const refList = [...refs];
 
-  const isFailurePhrase = /(?:not\s+work|isn'?t\s+work|down\b|fail(?:ed|ing)?\b|broken|offline|stopped|fault|issue|problem|jam(?:med)?|halt(?:ed)?|maint(?:enance)?|repair|damage|error|crash|overheat|spark|shut\s*down|out\s+of\s+order|malfunction|escalat)/i.test(lower);
+  const isFailurePhrase = /(?:not\s+work|isn'?t\s+work|down\b|fail(?:ed|ing)?\b|broken|offline|stopped|fault|issue|problem|jam(?:med)?|halt(?:ed)?|maint(?:enance)?|repair|damage|error|crash|overheat|spark|shut\s*down|out\s+of\s+order|malfunction|escalat|leak|defect|weld)/i.test(lower);
   const isRestorePhrase = /(?:back\s+online|repaired|fixed|resolved|restored|operational\s+again|running\s+again)/i.test(lower) && !/not\s+work/i.test(lower);
 
+  const failedMachines = isFailurePhrase && !isRestorePhrase ? refList : [];
   return {
-    failedMachines: isFailurePhrase && !isRestorePhrase ? refList : [],
+    failedMachines,
     restoredMachines: isRestorePhrase ? refList : [],
     isFailurePhrase,
     isRestorePhrase,
+    requiredSpecialty: failedMachines.length ? (detectRequiredSpecialty(q) || 'Mechanical Technician') : null,
   };
 }
 
@@ -336,6 +361,7 @@ function deterministicParseTechnicianQuery(query, nextMachineNumber, defaultSect
     targetOrderId,
     notifyOffShift,
     requiredSkills,
+    requiredSpecialty: statusEvents.requiredSpecialty,
     aiActionSummary: summaryParts.length ? `Parsed updates: ${summaryParts.join(', ')}.` : `Logged operational update: "${q}".`,
     managerBrief: `Operations chat update: ${q}`,
     workerBrief: statusEvents.failedMachines.length
@@ -357,7 +383,7 @@ async function analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, s
     '- Set notifyOffShift = true whenever new machines or demand growth require rebalancing work assignments and alerting extra workers.',
     `- If no sector is specified and senderSector="${senderSector || ''}" is provided, prefer that sector.`,
     '- Return ONLY valid JSON with exact keys:',
-    '  newMachinesCount (int 0..5), failedMachines (string[]), restoredMachines (string[]), newMachineName (string), sector (string), processType (CNC-5Axis|Press-Form|Weld-Frame|Assembly-QA), capacityUnits (int), demandIncreaseUnits (int), demandIncreasePct (number), targetOrderId (string), notifyOffShift (boolean), requiredSkills (string[]), aiActionSummary (string), managerBrief (string), workerBrief (string).',
+    '  newMachinesCount (int 0..5), failedMachines (string[]), restoredMachines (string[]), requiredSpecialty (Fabricator|Electrician|Mechanical Technician|Hydraulics Specialist|Welder|Quality Inspector|null), newMachineName (string), sector (string), processType (CNC-5Axis|Press-Form|Weld-Frame|Assembly-QA), capacityUnits (int), demandIncreaseUnits (int), demandIncreasePct (number), targetOrderId (string), notifyOffShift (boolean), requiredSkills (string[]), aiActionSummary (string), managerBrief (string), workerBrief (string).',
   ].join('\n');
 
   const snapshot = {
@@ -380,12 +406,15 @@ async function analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, s
     const aiRestored = Array.isArray(res.data.restoredMachines) ? res.data.restoredMachines.map(String) : [];
     const mergedFailed = [...new Set([...statusEvents.failedMachines, ...aiFailed])];
     const mergedRestored = [...new Set([...statusEvents.restoredMachines, ...aiRestored])];
+    const aiSpecialty = CANONICAL_SPECIALTIES.includes(res.data.requiredSpecialty) ? res.data.requiredSpecialty : null;
+    const resolvedSpecialty = mergedFailed.length ? (aiSpecialty || statusEvents.requiredSpecialty || 'Mechanical Technician') : null;
     return {
       isAiGenerated: true,
       provider: res.provider,
       newMachinesCount: mergedFailed.length ? 0 : Math.min(5, Math.max(0, Math.round(Number(res.data.newMachinesCount || 0)))),
       failedMachines: mergedFailed,
       restoredMachines: mergedRestored,
+      requiredSpecialty: resolvedSpecialty,
       newMachineName: String(res.data.newMachineName || `Smart Production Unit #${nextMachineNumber}`),
       sector: String(res.data.sector || senderSector || 'Sector A — Fabrication'),
       processType: ['CNC-5Axis', 'Press-Form', 'Weld-Frame', 'Assembly-QA'].includes(res.data.processType)
@@ -491,6 +520,8 @@ async function generatePredictionDashboardSummary({ metrics, rowsSample, machine
 }
 
 module.exports = {
+  CANONICAL_SPECIALTIES,
+  detectRequiredSpecialty,
   generateExplanation,
   generateAutonomousDecisionNote,
   buildRuleBasedExplanation,

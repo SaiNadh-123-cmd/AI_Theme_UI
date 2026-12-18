@@ -81,6 +81,15 @@ function verifyStatelessSession(token) {
   }
 }
 
+const DEMO_SPECIALIST_WORKERS = [
+  { employeeId: 'EMP-101', fullName: 'Arjun Verma',    roleLabel: 'Fabricator',            skill: 'Fabricator',            sector: 'Sector A — Fabrication',   shift: 'Day', assignedMachineId: 'M-201', password: 'worker101' },
+  { employeeId: 'EMP-102', fullName: 'Priya Nair',     roleLabel: 'Electrician',           skill: 'Electrician',           sector: 'Sector A — Fabrication',   shift: 'Day', assignedMachineId: 'M-201', password: 'worker102' },
+  { employeeId: 'EMP-112', fullName: 'Rahul Sharma',   roleLabel: 'Mechanical Technician', skill: 'Mechanical Technician', sector: 'Sector A — Fabrication',   shift: 'Day', assignedMachineId: 'M-04',  password: 'worker112' },
+  { employeeId: 'EMP-129', fullName: 'Sandeep Yadav',  roleLabel: 'Hydraulics Specialist', skill: 'Hydraulics Specialist', sector: 'Sector B — Precision CNC', shift: 'Day', assignedMachineId: 'M-02',  password: 'worker129' },
+  { employeeId: 'EMP-120', fullName: 'Manoj Kumar',    roleLabel: 'Welder',                skill: 'Welder',                sector: 'Sector A — Fabrication',   shift: 'Day', assignedMachineId: 'M-13',  password: 'worker120' },
+  { employeeId: 'EMP-107', fullName: 'Meera Krishnan', roleLabel: 'Quality Inspector',     skill: 'Quality Inspector',     sector: 'Sector C — Assembly & QA', shift: 'Day', assignedMachineId: 'M-05',  password: 'worker107' },
+];
+
 function createInitialFactoryState(factoryCode) {
   const isPrimary = factoryCode === (process.env.FACTORY_CODE || '988573');
   return {
@@ -190,22 +199,23 @@ function createInitialFactoryState(factoryCode) {
           { employeeId: 'EMP-104', fullName: 'Sneha Iyer', skill: 'Fabricator', qualification: 'Level-3 Certified', experienceYears: 7, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-15', assignedTaskId: null },
           { employeeId: 'EMP-105', fullName: 'Vikram Singh', skill: 'Fabricator', qualification: 'Level-2 Certified', experienceYears: 3, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-18', assignedTaskId: null },
           { employeeId: 'EMP-106', fullName: 'Deepak Joshi', skill: 'CNC Operator', qualification: '5-Axis Specialist', experienceYears: 8, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-01', assignedTaskId: null },
-          { employeeId: 'EMP-107', fullName: 'Meera Krishnan', skill: 'QA Inspector', qualification: 'ISO-9001 Lead', experienceYears: 6, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-05', assignedTaskId: null },
+          { employeeId: 'EMP-107', fullName: 'Meera Krishnan', skill: 'Quality Inspector', qualification: 'ISO-9001 Lead', experienceYears: 6, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-05', assignedTaskId: null },
           { employeeId: 'EMP-108', fullName: 'Karan Mehta', skill: 'Site Supervisor', qualification: 'Plant Safety L4', experienceYears: 9, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-19', assignedTaskId: null },
           { employeeId: 'EMP-109', fullName: 'Ananya Rao', skill: 'CNC Operator', qualification: '5-Axis Specialist', experienceYears: 4, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-01', assignedTaskId: null },
           { employeeId: 'EMP-110', fullName: 'Siddharth Gupta', skill: 'Fabricator', qualification: 'Level-3 Certified', experienceYears: 5, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-02', assignedTaskId: null },
           { employeeId: 'EMP-111', fullName: 'Neha Kulkarni', skill: 'CNC Operator', qualification: 'Lathe Lead', experienceYears: 6, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-03', assignedTaskId: null },
-          { employeeId: 'EMP-112', fullName: 'Rahul Sharma', skill: 'Maintenance Tech', qualification: 'Robotics L3', experienceYears: 7, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-04', assignedTaskId: null },
+          { employeeId: 'EMP-112', fullName: 'Rahul Sharma', skill: 'Mechanical Technician', qualification: 'Robotics & Spindle L3', experienceYears: 7, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-04', assignedTaskId: null },
           { employeeId: 'EMP-113', fullName: 'Pooja Menon', skill: 'CNC Operator', qualification: 'Turning Tech', experienceYears: 4, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-06', assignedTaskId: null },
           { employeeId: 'EMP-114', fullName: 'Amit Tiwari', skill: 'Fabricator', qualification: 'Stamping L2', experienceYears: 5, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-07', assignedTaskId: null },
           { employeeId: 'EMP-115', fullName: 'Divya Shetty', skill: 'Maintenance Tech', qualification: 'Laser Optics', experienceYears: 5, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-08', assignedTaskId: null },
           { employeeId: 'EMP-116', fullName: 'Nikhil Bansal', skill: 'CNC Operator', qualification: '5-Axis Specialist', experienceYears: 6, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-09', assignedTaskId: null },
-          { employeeId: 'EMP-117', fullName: 'Kavita Das', skill: 'QA Inspector', qualification: 'ISO-9001', experienceYears: 4, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-10', assignedTaskId: null },
+          { employeeId: 'EMP-117', fullName: 'Kavita Das', skill: 'Quality Inspector', qualification: 'ISO-9001', experienceYears: 4, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-10', assignedTaskId: null },
           { employeeId: 'EMP-118', fullName: 'Suresh Babu', skill: 'Electrician', qualification: 'Thermal Induction', experienceYears: 8, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-11', assignedTaskId: null },
           { employeeId: 'EMP-119', fullName: 'Tarun Khanna', skill: 'CNC Operator', qualification: 'Gear Precision', experienceYears: 5, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-12', assignedTaskId: null },
-          { employeeId: 'EMP-120', fullName: 'Manoj Kumar', skill: 'Fabricator', qualification: 'Plasma Weld L3', experienceYears: 6, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-13', assignedTaskId: null },
+          { employeeId: 'EMP-120', fullName: 'Manoj Kumar', skill: 'Welder', qualification: 'Plasma Weld L3', experienceYears: 6, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-13', assignedTaskId: null },
           { employeeId: 'EMP-121', fullName: 'Swati Mishra', skill: 'CNC Operator', qualification: 'Surface Metrology', experienceYears: 4, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-14', assignedTaskId: null },
           { employeeId: 'EMP-122', fullName: 'Harish Reddy', skill: 'Maintenance Tech', qualification: 'Rotor Diagnostics', experienceYears: 7, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-16', assignedTaskId: null },
+          { employeeId: 'EMP-129', fullName: 'Sandeep Yadav', skill: 'Hydraulics Specialist', qualification: 'High-Pressure Fluid L3', experienceYears: 6, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Day', availability: 'Available', attendance: 'Present', assignedMachineId: 'M-02', assignedTaskId: null },
           { employeeId: 'EMP-123', fullName: 'Rajesh Kulkarni', skill: 'Fabricator', qualification: 'Level-3 Certified', experienceYears: 6, sector: 'Sector A — Fabrication', site: 'Site A', shift: 'Night', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
           { employeeId: 'EMP-124', fullName: 'Sunita Verma', skill: 'CNC Operator', qualification: '5-Axis Specialist', experienceYears: 5, sector: 'Sector B — Precision CNC', site: 'Site B', shift: 'Night', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
           { employeeId: 'EMP-125', fullName: 'Arvind Nair', skill: 'Maintenance Tech', qualification: 'Spindle & CNC L4', experienceYears: 8, sector: 'Sector C — Assembly & QA', site: 'Site C', shift: 'Night', availability: 'Available', attendance: 'Off-Shift Reserve', assignedMachineId: null, assignedTaskId: null },
@@ -227,6 +237,7 @@ function createInitialFactoryState(factoryCode) {
       : [],
     uploadedDatasetMeta: null,
     machineIncidents: [],
+    workerDispatches: [],
     managerNotifications: [],
     technicianQueries: [],
     teamRoster: [],
@@ -337,7 +348,53 @@ class StorageManager {
 
     this.mode = 'file';
     this._loadFileDb();
+    this._seedDemoSpecialistUsersFile();
     console.log(`Storage initialized with ${IS_SERVERLESS ? 'ephemeral /tmp' : 'persistent'} file store: ${DATA_FILE}`);
+  }
+
+  _seedDemoSpecialistUsersFile() {
+    if (!this.memDb) return;
+    const primaryFactory = process.env.FACTORY_CODE || '988573';
+    let changed = false;
+    for (const spec of DEMO_SPECIALIST_WORKERS) {
+      if (!this.memDb.users.some((u) => (u.employee_id || '').toLowerCase() === spec.employeeId.toLowerCase())) {
+        this.memDb.users.push({
+          id: (this.memDb.users[this.memDb.users.length - 1]?.id || 0) + 1,
+          role: 'worker',
+          factory_code: primaryFactory,
+          employee_id: spec.employeeId,
+          email: null,
+          full_name: spec.fullName,
+          sector: spec.sector,
+          skills: [spec.skill],
+          shift: spec.shift,
+          availability: 'Available',
+          password_hash: hashPassword(spec.password),
+          created_at: '2026-12-01T06:00:00.000Z',
+          last_login_at: null,
+        });
+        changed = true;
+      }
+      const st = this.memDb.factoryStates[primaryFactory];
+      if (st && Array.isArray(st.workers) && !st.workers.some((w) => w.employeeId === spec.employeeId)) {
+        st.workers.push({
+          employeeId: spec.employeeId,
+          fullName: spec.fullName,
+          skill: spec.skill,
+          qualification: 'Specialist Certified',
+          experienceYears: 6,
+          sector: spec.sector,
+          site: 'Site B',
+          shift: spec.shift,
+          availability: 'Available',
+          attendance: 'Present',
+          assignedMachineId: spec.assignedMachineId,
+          assignedTaskId: null,
+        });
+        changed = true;
+      }
+    }
+    if (changed) this._saveFileDb();
   }
 
   async _ensurePostgresSchema(pool) {
@@ -363,6 +420,14 @@ class StorageManager {
           [code, JSON.stringify(initState)]
         );
       }
+    }
+    for (const spec of DEMO_SPECIALIST_WORKERS) {
+      await pool.query(
+        `INSERT INTO users (role, factory_code, employee_id, email, full_name, sector, skills, shift, password_hash, created_at)
+         VALUES ('worker', $1, $2, NULL, $3, $4, $5::jsonb, $6, $7, $8)
+         ON CONFLICT (employee_id) DO NOTHING`,
+        [primaryFactory, spec.employeeId, spec.fullName, spec.sector, JSON.stringify([spec.skill]), spec.shift, hashPassword(spec.password), '2026-12-01T06:00:00.000Z']
+      );
     }
   }
 
@@ -774,6 +839,7 @@ class StorageManager {
 
 module.exports = {
   StorageManager,
+  DEMO_SPECIALIST_WORKERS,
   hashPassword,
   verifyPassword,
   createInitialFactoryState,
