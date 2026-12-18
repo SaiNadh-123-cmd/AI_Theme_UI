@@ -206,27 +206,27 @@
   </div>
 
   <!-- Top-Left Sample Worker Credentials Table (Demo Directory) -->
-  <div id="demo-worker-credentials" class="fixed top-11 left-3 sm:left-4 z-30 w-[335px] sm:w-[395px] max-w-[calc(100vw-1.5rem)] rounded-xl bg-slate-950/92 border border-slate-700/70 shadow-2xl overflow-hidden">
-    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-800/80 bg-slate-900/80">
+  <div id="demo-worker-credentials" style="background-color: #000000;" class="fixed top-11 left-3 sm:left-4 z-50 w-[335px] sm:w-[410px] max-w-[calc(100vw-1.5rem)] rounded-xl bg-black border border-zinc-800 shadow-2xl overflow-hidden">
+    <div style="background-color: #000000;" class="flex items-center justify-between px-3 py-2 border-b border-zinc-800 bg-black">
       <div class="flex items-center gap-2">
         <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
-        <span class="text-[11px] font-bold uppercase tracking-wider text-cyan-300">Sample Worker Logins (6 Roles)</span>
+        <span class="text-[11px] font-bold uppercase tracking-wider text-white">Sample Worker Logins (6 Roles)</span>
       </div>
-      <button type="button" id="toggle-demo-workers-btn" onclick="toggleDemoWorkerTable()" class="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">
-        Hide
+      <button type="button" id="toggle-demo-workers-btn" onclick="toggleDemoWorkerTable()" class="text-[10px] font-semibold px-2.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-white border border-zinc-700" aria-expanded="false">
+        Show
       </button>
     </div>
-    <div id="demo-worker-table-body" class="overflow-x-auto max-h-60">
-      <table class="w-full text-left border-collapse text-[11px]">
+    <div id="demo-worker-table-body" style="background-color: #000000;" class="hidden overflow-x-auto max-h-64 bg-black">
+      <table style="background-color: #000000;" class="w-full text-left border-collapse text-[11px] bg-black">
         <thead>
-          <tr class="border-b border-slate-800/90 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-900/50">
+          <tr style="background-color: #000000;" class="border-b border-zinc-800 text-[10px] uppercase tracking-wider text-gray-400 bg-black">
             <th class="py-1.5 px-2.5 font-semibold">Worker Role / Specialty</th>
             <th class="py-1.5 px-2 font-semibold">Emp ID</th>
             <th class="py-1.5 px-2 font-semibold">Password</th>
             <th class="py-1.5 px-2 text-right font-semibold">Quick Copy</th>
           </tr>
         </thead>
-        <tbody id="demo-worker-rows" class="divide-y divide-slate-800/60"></tbody>
+        <tbody id="demo-worker-rows" style="background-color: #000000;" class="divide-y divide-zinc-800 bg-black"></tbody>
       </table>
     </div>
   </div>
@@ -256,7 +256,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
 
       <!-- Left Column (lg:col-span-7): Static AI Inventory Management Showcase & 3 KPI Cards -->
-      <section id="auth-hero-col" class="hidden lg:flex lg:col-span-7 flex-col space-y-7 lg:mt-48 2xl:mt-0">
+      <section id="auth-hero-col" class="hidden lg:flex lg:col-span-7 flex-col space-y-7">
         <div class="flex items-start gap-5">
           <!-- 96x96 White Card with Theme Logo -->
           <div class="showcase-logo-card w-24 h-24 shrink-0 rounded-2xl flex items-center justify-center p-1.5 overflow-hidden">
@@ -919,32 +919,35 @@
       { specialty: 'Quality Inspector', employeeId: 'EMP-107', password: 'worker107' },
     ];
 
+    let showDemoWorkers = false;
+
     function renderDemoWorkerTable() {
       const tbody = document.getElementById('demo-worker-rows');
       if (!tbody) return;
       tbody.innerHTML = DEMO_WORKER_DIRECTORY.map((w) => `
-        <tr class="hover:bg-slate-900/75 transition">
-          <td class="py-1.5 px-2.5 text-slate-100 font-medium whitespace-nowrap">${w.specialty}</td>
+        <tr style="background-color: #000000;" class="hover:bg-zinc-900 bg-black">
+          <td class="py-1.5 px-2.5 text-white font-medium whitespace-nowrap">${w.specialty}</td>
           <td class="py-1.5 px-2 font-mono text-cyan-300 font-semibold whitespace-nowrap">${w.employeeId}</td>
           <td class="py-1.5 px-2 font-mono text-emerald-300 whitespace-nowrap">${w.password}</td>
           <td class="py-1.5 px-2 text-right whitespace-nowrap">
-            <button type="button" onclick="copyDemoWorkerCred('${w.employeeId}', '${w.password}', this)" class="px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] font-semibold transition" title="Copy credentials & fill sign-in">Copy</button>
+            <button type="button" onclick="copyDemoWorkerCred('${w.employeeId}', '${w.password}', this)" class="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-white border border-zinc-700 text-[10px] font-semibold" title="Copy credentials & fill sign-in">Copy</button>
           </td>
         </tr>
       `).join('');
     }
 
-    function toggleDemoWorkerTable() {
+    function syncDemoWorkerTableVisibility() {
       const body = document.getElementById('demo-worker-table-body');
       const btn = document.getElementById('toggle-demo-workers-btn');
-      const hero = document.getElementById('auth-hero-col');
       if (!body || !btn) return;
-      const collapsed = body.classList.toggle('hidden');
-      btn.textContent = collapsed ? 'Show' : 'Hide';
-      if (hero) {
-        if (collapsed) hero.classList.remove('lg:mt-48');
-        else hero.classList.add('lg:mt-48');
-      }
+      body.classList.toggle('hidden', !showDemoWorkers);
+      btn.textContent = showDemoWorkers ? 'Hide' : 'Show';
+      btn.setAttribute('aria-expanded', showDemoWorkers ? 'true' : 'false');
+    }
+
+    function toggleDemoWorkerTable() {
+      showDemoWorkers = !showDemoWorkers;
+      syncDemoWorkerTableVisibility();
     }
 
     async function copyDemoWorkerCred(empId, password, btnEl) {
@@ -968,6 +971,7 @@
 
     initFintechCanvas();
     renderDemoWorkerTable();
+    syncDemoWorkerTableVisibility();
     setRole('worker');
     setAuthMode(resolveInitialMode(), false);
     if (window.FG_I18N) {
