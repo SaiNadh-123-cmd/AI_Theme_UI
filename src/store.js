@@ -229,6 +229,7 @@ function createInitialFactoryState(factoryCode) {
     machineIncidents: [],
     managerNotifications: [],
     technicianQueries: [],
+    teamRoster: [],
     latestPredictionReport: null,
     tataLiveDemand: {
       customer: 'Tata Motors / TCS Inventory Demand Feed',
@@ -446,6 +447,7 @@ class StorageManager {
 
   async createUser({ role, factoryCode, employeeId, email, fullName, sector, skills, shift, password }) {
     const passwordHash = hashPassword(password);
+    let createdUser;
     if (this.mode === 'postgres') {
       const res = await this.pool.query(
         `INSERT INTO users (role, factory_code, employee_id, email, full_name, sector, skills, shift, password_hash, last_login_at)
@@ -453,41 +455,68 @@ class StorageManager {
          RETURNING *`,
         [role, factoryCode, employeeId || null, email || null, fullName, sector || null, JSON.stringify(skills || []), shift || 'Day', passwordHash]
       );
-      return res.rows[0];
+      createdUser = res.rows[0];
+    } else {
+      if (employeeId && this.memDb.users.some((u) => (u.employee_id || '').toLowerCase() === employeeId.toLowerCase())) {
+        const err = new Error('Employee ID already exists');
+        err.code = '23505';
+        throw err;
+      }
+      if (email && this.memDb.users.some((u) => (u.email || '').toLowerCase() === email.toLowerCase())) {
+        const err = new Error('Email already exists');
+        err.code = '23505';
+        throw err;
+      }
+
+      createdUser = {
+        id: (this.memDb.users[this.memDb.users.length - 1]?.id || 0) + 1,
+        role,
+        factory_code: factoryCode,
+        employee_id: employeeId || null,
+        email: email || null,
+        full_name: fullName,
+        sector: sector || null,
+        skills: skills || [],
+        shift: shift || 'Day',
+        availability: 'Available',
+        password_hash: passwordHash,
+        created_at: new Date().toISOString(),
+        last_login_at: new Date().toISOString(),
+      };
+      this.memDb.users.push(createdUser);
     }
 
-    if (employeeId && this.memDb.users.some((u) => (u.employee_id || '').toLowerCase() === employeeId.toLowerCase())) {
-      const err = new Error('Employee ID already exists');
-      err.code = '23505';
-      throw err;
-    }
-    if (email && this.memDb.users.some((u) => (u.email || '').toLowerCase() === email.toLowerCase())) {
-      const err = new Error('Email already exists');
-      err.code = '23505';
-      throw err;
-    }
-
-    const user = {
-      id: (this.memDb.users[this.memDb.users.length - 1]?.id || 0) + 1,
-      role,
-      factory_code: factoryCode,
-      employee_id: employeeId || null,
-      email: email || null,
-      full_name: fullName,
-      sector: sector || null,
-      skills: skills || [],
-      shift: shift || 'Day',
-      availability: 'Available',
-      password_hash: passwordHash,
-      created_at: new Date().toISOString(),
-      last_login_at: new Date().toISOString(),
-    };
-    this.memDb.users.push(user);
-
-    // Ensure registered worker is also represented in the factory workforce roster
-    if (role === 'worker' && employeeId) {
+    // Sync newly joined workers & supervisors into shared factory state (teamRoster + worker allocation + notification)
+    if (role === 'worker' || role === 'supervisor') {
       const state = await this.getFactoryState(factoryCode);
-      if (!state.workers.some((w) => w.employeeId.toLowerCase() === employeeId.toLowerCase())) {
+      if (!Array.isArray(state.teamRoster)) state.teamRoster = [];
+      const joinedAt = createdUser.created_at ? new Date(createdUser.created_at).toISOString() : new Date().toISOString();
+      const identifier = email || employeeId || `USR-${createdUser.id}`;
+      const existingIdx = state.teamRoster.findIndex(
+        (r) => String(r.identifier || '').toLowerCase() === String(identifier).toLowerCase()
+      );
+      const rosterEntry = {
+        id: createdUser.id,
+        fullName,
+        role,
+        identifier,
+        employeeId: employeeId || null,
+        email: email || null,
+        factoryCode,
+        zone: sector || 'Sector A — Fabrication',
+        skill: (skills && skills[0]) || (role === 'supervisor' ? 'Sector Supervisor' : 'Fabricator'),
+        shift: shift || 'Day',
+        joinedAt,
+        isNew: true,
+        source: 'Registered Account',
+      };
+      if (existingIdx >= 0) {
+        state.teamRoster[existingIdx] = rosterEntry;
+      } else {
+        state.teamRoster.unshift(rosterEntry);
+      }
+
+      if (role === 'worker' && employeeId && !state.workers.some((w) => w.employeeId.toLowerCase() === employeeId.toLowerCase())) {
         const targetMachine = state.machines.find((m) => m.id === 'M-201') || state.machines[0];
         if (targetMachine && !targetMachine.assignedMembers.includes(employeeId)) {
           targetMachine.assignedMembers.push(employeeId);
@@ -505,13 +534,109 @@ class StorageManager {
           attendance: 'Present',
           assignedMachineId: targetMachine ? targetMachine.id : null,
           assignedTaskId: null,
+          joinedAt,
         });
-        await this.saveFactoryState(factoryCode, state);
+      }
+
+      if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+      state.managerNotifications.unshift({
+        id: `MNF-JOIN-${Date.now().toString().slice(-5)}`,
+        type: 'NEW_PERSONNEL_JOINED',
+        severity: 'Medium',
+        title: `New ${role === 'supervisor' ? 'Supervisor' : 'Worker'} Joined: ${fullName}`,
+        message: `${fullName} (${identifier}) registered for Factory ${factoryCode} • ${sector || 'Sector A — Fabrication'} (${shift || 'Day'} shift).`,
+        verified: false,
+        createdAt: joinedAt,
+      });
+
+      await this.saveFactoryState(factoryCode, state);
+    }
+
+    if (this.mode !== 'postgres') {
+      this._saveFileDb();
+    }
+    return createdUser;
+  }
+
+  async listPersonnelRoster(factoryCode, stateSnapshot = null) {
+    const state = stateSnapshot || (await this.getFactoryState(factoryCode));
+    const merged = new Map();
+    const nowMs = Date.now();
+    const oneDayMs = 24 * 60 * 60 * 1000;
+
+    let registeredUsers = [];
+    if (this.mode === 'postgres') {
+      const res = await this.pool.query(
+        `SELECT id, role, factory_code, employee_id, email, full_name, sector, skills, shift, created_at
+         FROM users WHERE factory_code = $1 AND role IN ('worker', 'supervisor') ORDER BY created_at DESC`,
+        [factoryCode]
+      );
+      registeredUsers = res.rows;
+    } else {
+      registeredUsers = (this.memDb.users || []).filter(
+        (u) => u.factory_code === factoryCode && (u.role === 'worker' || u.role === 'supervisor')
+      );
+    }
+
+    for (const u of registeredUsers) {
+      const identifier = u.email || u.employee_id || `USR-${u.id}`;
+      const joinedAt = u.created_at ? new Date(u.created_at).toISOString() : new Date().toISOString();
+      const ageMs = nowMs - (Date.parse(joinedAt) || nowMs);
+      merged.set(String(identifier).toLowerCase(), {
+        id: u.id,
+        fullName: u.full_name,
+        role: u.role,
+        identifier,
+        employeeId: u.employee_id || null,
+        email: u.email || null,
+        factoryCode: u.factory_code,
+        zone: u.sector || 'Sector A — Fabrication',
+        skill: (Array.isArray(u.skills) && u.skills[0]) || (u.role === 'supervisor' ? 'Sector Supervisor' : 'Fabricator'),
+        shift: u.shift || 'Day',
+        joinedAt,
+        isNew: ageMs <= oneDayMs,
+        source: 'Registered Account',
+      });
+    }
+
+    for (const r of state.teamRoster || []) {
+      const key = String(r.identifier || r.email || r.employeeId || r.fullName).toLowerCase();
+      if (!merged.has(key)) {
+        const ageMs = nowMs - (Date.parse(r.joinedAt) || nowMs);
+        merged.set(key, {
+          ...r,
+          isNew: Boolean(r.isNew) || ageMs <= oneDayMs,
+        });
       }
     }
 
-    this._saveFileDb();
-    return user;
+    // Also include seeded workers & sector leads cleanly without marking baseline seeded crew as "New"
+    for (const w of state.workers || []) {
+      const key = String(w.employeeId || w.fullName).toLowerCase();
+      if (!merged.has(key)) {
+        const isSupSkill = /supervisor/i.test(w.skill || '');
+        merged.set(key, {
+          id: w.employeeId,
+          fullName: w.fullName,
+          role: isSupSkill ? 'supervisor' : 'worker',
+          identifier: w.employeeId,
+          employeeId: w.employeeId,
+          email: null,
+          factoryCode,
+          zone: `${w.site || 'Site A'} • ${w.sector || 'Sector A — Fabrication'}`,
+          skill: w.skill || 'Fabricator',
+          shift: w.shift || 'Day',
+          joinedAt: w.joinedAt || '2026-12-01T06:00:00.000Z',
+          isNew: Boolean(w.joinedAt && nowMs - Date.parse(w.joinedAt) <= oneDayMs),
+          source: 'Plant Baseline Roster',
+        });
+      }
+    }
+
+    return [...merged.values()].sort((a, b) => {
+      if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
+      return (Date.parse(b.joinedAt) || 0) - (Date.parse(a.joinedAt) || 0);
+    });
   }
 
   async createSession(userId) {

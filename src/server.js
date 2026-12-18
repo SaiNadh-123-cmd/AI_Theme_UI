@@ -652,6 +652,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
     },
     tataLiveDemand: state.tataLiveDemand || null,
     technicianQueries: state.technicianQueries || [],
+    teamRoster: await store.listPersonnelRoster(factoryCode, state),
     latestPredictionReport: state.latestPredictionReport || null,
     machineIncidents: state.machineIncidents || [],
     managerNotifications: state.managerNotifications || [],
@@ -1581,6 +1582,170 @@ app.post('/api/supervisor/chat', requireAuth, requireRole('supervisor', 'manager
 });
 
 // =========================================================================
+// SECURE AMBIENT TEMPERATURE TELEMETRY (TEMP_API -> GEOLOCATION / GUNTUR DEFAULT)
+// =========================================================================
+const DEFAULT_GUNTUR_COORDS = {
+  lat: 16.3067,
+  lon: 80.4365,
+  city: 'Guntur',
+  region: 'Andhra Pradesh',
+  country: 'India',
+};
+const ambientWeatherCache = new Map();
+
+app.get('/api/weather/ambient', requireAuth, async (req, res) => {
+  const rawLat = req.query.lat !== undefined ? Number(req.query.lat) : NaN;
+  const rawLon = req.query.lon !== undefined ? Number(req.query.lon) : NaN;
+  const hasUserGeo =
+    Number.isFinite(rawLat) && Number.isFinite(rawLon) && Math.abs(rawLat) <= 90 && Math.abs(rawLon) <= 180;
+
+  const lat = hasUserGeo ? Math.round(rawLat * 10000) / 10000 : DEFAULT_GUNTUR_COORDS.lat;
+  const lon = hasUserGeo ? Math.round(rawLon * 10000) / 10000 : DEFAULT_GUNTUR_COORDS.lon;
+  const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+
+  const cached = ambientWeatherCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedMs < 60000) {
+    return res.json({
+      ...cached.payload,
+      sourceMode: hasUserGeo ? 'geolocation' : 'default_guntur',
+      cached: true,
+    });
+  }
+
+  const tempApiKey = String(process.env.TEMP_API || '').trim();
+  if (tempApiKey) {
+    try {
+      const url = `https://api.weatherapi.com/v1/current.json?key=${encodeURIComponent(tempApiKey)}&q=${lat},${lon}&aqi=no`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.current && Number.isFinite(Number(data.current.temp_c))) {
+          const payload = {
+            tempC: Math.round(Number(data.current.temp_c) * 10) / 10,
+            feelsLikeC: Number.isFinite(Number(data.current.feelslike_c)) ? Math.round(Number(data.current.feelslike_c) * 10) / 10 : null,
+            humidity: Number(data.current.humidity || 55),
+            condition: data.current.condition?.text || 'Clear',
+            locationName: data.location?.name || (hasUserGeo ? 'Current Location' : DEFAULT_GUNTUR_COORDS.city),
+            region: data.location?.region || (hasUserGeo ? '' : DEFAULT_GUNTUR_COORDS.region),
+            country: data.location?.country || (hasUserGeo ? '' : DEFAULT_GUNTUR_COORDS.country),
+            lat,
+            lon,
+            sourceMode: hasUserGeo ? 'geolocation' : 'default_guntur',
+            provider: 'TEMP_API Live Ambient Feed',
+            isFallback: false,
+            updatedAt: new Date().toISOString(),
+          };
+          ambientWeatherCache.set(cacheKey, { fetchedMs: Date.now(), payload });
+          return res.json(payload);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Graceful simulated baseline fallback if TEMP_API is missing, rate-limited, or unreachable
+  const hourWave = Math.sin((Date.now() / 3600000) * 0.5) * 1.4;
+  const fallbackPayload = {
+    tempC: Math.round((29.2 + hourWave) * 10) / 10,
+    feelsLikeC: Math.round((30.8 + hourWave) * 10) / 10,
+    humidity: 58,
+    condition: 'Ambient Baseline (Simulated Fallback)',
+    locationName: hasUserGeo ? `GPS (${lat.toFixed(2)}, ${lon.toFixed(2)})` : DEFAULT_GUNTUR_COORDS.city,
+    region: hasUserGeo ? 'Detected Location' : DEFAULT_GUNTUR_COORDS.region,
+    country: hasUserGeo ? '' : DEFAULT_GUNTUR_COORDS.country,
+    lat,
+    lon,
+    sourceMode: hasUserGeo ? 'geolocation' : 'default_guntur',
+    provider: 'Simulated Ambient Fallback',
+    isFallback: true,
+    updatedAt: new Date().toISOString(),
+  };
+  return res.json(fallbackPayload);
+});
+
+// =========================================================================
+// REAL-TIME COMPANY STOCK & DEMAND CONTEXT WIDGET API
+// =========================================================================
+const STOCK_BASELINES = {
+  'TATAMOTORS.NS': { symbol: 'TATAMOTORS.NS', shortTicker: 'TATAMOTORS', companyName: 'Tata Motors Ltd.', currency: 'INR', basePrice: 786.4, changePct: 1.42 },
+  'TCS.NS':        { symbol: 'TCS.NS',        shortTicker: 'TCS',        companyName: 'Tata Consultancy Services', currency: 'INR', basePrice: 4185.2, changePct: 0.86 },
+  'TATASTEEL.NS':  { symbol: 'TATASTEEL.NS',  shortTicker: 'TATASTEEL',  companyName: 'Tata Steel Ltd.', currency: 'INR', basePrice: 148.75, changePct: -0.44 },
+  TSLA:            { symbol: 'TSLA',          shortTicker: 'TSLA',       companyName: 'Tesla, Inc.', currency: 'USD', basePrice: 364.2, changePct: 2.15 },
+};
+
+app.get('/api/market/stock', requireAuth, async (req, res) => {
+  const rawSym = String(req.query.symbol || 'TATAMOTORS.NS').trim().toUpperCase();
+  const cfg = STOCK_BASELINES[rawSym] || STOCK_BASELINES['TATAMOTORS.NS'];
+  const state = await store.getFactoryState(req.user.factory_code);
+  const demandRate = state.tataLiveDemand?.currentDemandRateUnitsPerHr || 54;
+  const demandSurgePct = state.tataLiveDemand?.surgePct ?? 17.4;
+
+  try {
+    const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(cfg.symbol)}?range=1d&interval=5m`;
+    const r = await fetch(yahooUrl, {
+      headers: { 'User-Agent': 'FactoryGuard-AI/1.0' },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (r.ok) {
+      const json = await r.json();
+      const meta = json?.chart?.result?.[0]?.meta;
+      const price = Number(meta?.regularMarketPrice);
+      const prevClose = Number(meta?.chartPreviousClose || meta?.previousClose);
+      if (Number.isFinite(price) && price > 0) {
+        const pct = Number.isFinite(prevClose) && prevClose > 0 ? Math.round(((price - prevClose) / prevClose) * 10000) / 100 : cfg.changePct;
+        const closes = (json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close || []).filter((n) => Number.isFinite(n)).slice(-12);
+        return res.json({
+          symbol: cfg.symbol,
+          shortTicker: cfg.shortTicker,
+          companyName: cfg.companyName,
+          currency: meta.currency || cfg.currency,
+          price: Math.round(price * 100) / 100,
+          changePct: pct,
+          trendPoints: closes.length >= 4 ? closes : [price * 0.992, price * 0.995, price * 0.998, price],
+          demandRateUnitsPerHr: demandRate,
+          demandSurgePct,
+          feedMode: 'Live Market Feed',
+          isSimulated: false,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+  } catch (_) {}
+
+  // Smooth realistic live-updating fallback clearly labeled "Simulated Live Feed"
+  const t = Date.now() / 6000;
+  const wave = Math.sin(t) * 0.0045 + Math.cos(t * 0.43) * 0.0025;
+  const price = Math.round(cfg.basePrice * (1 + wave) * 100) / 100;
+  const changePct = Math.round((cfg.changePct + wave * 100) * 100) / 100;
+  const trendPoints = Array.from({ length: 12 }, (_, idx) => {
+    const w = Math.sin(t - (11 - idx) * 0.45) * 0.004;
+    return Math.round(cfg.basePrice * (1 + w) * 100) / 100;
+  });
+
+  return res.json({
+    symbol: cfg.symbol,
+    shortTicker: cfg.shortTicker,
+    companyName: cfg.companyName,
+    currency: cfg.currency,
+    price,
+    changePct,
+    trendPoints,
+    demandRateUnitsPerHr: demandRate,
+    demandSurgePct,
+    feedMode: 'Simulated Live Feed',
+    isSimulated: true,
+    updatedAt: new Date().toISOString(),
+  });
+});
+
+// =========================================================================
+// TEAM ROSTER / NEW JOINERS (Manager & Supervisor Only)
+// =========================================================================
+app.get('/api/roster', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const roster = await store.listPersonnelRoster(req.user.factory_code);
+  res.json({ roster });
+});
+
+// =========================================================================
 // MANAGER CSV FUTURE PREDICTION DASHBOARD (.ENV AI KEY + DETERMINISTIC FORECAST)
 // =========================================================================
 app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
@@ -1591,6 +1756,7 @@ app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'su
 
   let parsed = null;
   let recordsToAnalyze = state.records;
+  let isCustomCsvSchema = false;
 
   if (csvText) {
     const known = new Set((state.machines || []).map((m) => m.id));
@@ -1598,19 +1764,23 @@ app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'su
       knownMachines: known,
       referenceTimeMs: Date.parse(state.referenceTimeIso || '2026-12-15T12:00:00+05:30'),
     });
-    if (!parsed.valid || parsed.accepted.length === 0) {
+    if (parsed.valid && parsed.accepted.length > 0) {
+      recordsToAnalyze = parsed.accepted;
+      if (commitDataset) {
+        state.records = parsed.accepted;
+        state.activeScenario = null;
+        state.uploadedDatasetMeta = {
+          filename,
+          uploadedAt: new Date().toISOString(),
+          uploadedBy: req.user.employee_id || req.user.email,
+          summary: parsed.summary,
+        };
+      }
+    } else if (!parsed.fatalError || !/empty|no data rows/i.test(parsed.fatalError)) {
+      // Allow arbitrary business/inventory CSV schemas on the Predictions & Impact dashboard
+      isCustomCsvSchema = true;
+    } else {
       return res.status(400).json({ error: parsed.fatalError || 'No valid CSV rows to predict from.', parsed });
-    }
-    recordsToAnalyze = parsed.accepted;
-    if (commitDataset) {
-      state.records = parsed.accepted;
-      state.activeScenario = null;
-      state.uploadedDatasetMeta = {
-        filename,
-        uploadedAt: new Date().toISOString(),
-        uploadedBy: req.user.employee_id || req.user.email,
-        summary: parsed.summary,
-      };
     }
   }
 
@@ -1647,7 +1817,7 @@ app.post('/api/predictions/analyze-csv', requireAuth, requireRole('manager', 'su
     },
   });
 
-  res.json({ ok: true, parsed, report });
+  res.json({ ok: true, parsed, report, isCustomCsvSchema });
 });
 
 app.use(express.static(path.join(ROOT_DIR, 'public')));

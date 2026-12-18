@@ -473,3 +473,59 @@ test('8. Worker Portal Single-View Navigation Config & Sub-Route Redirects', asy
   assert.ok(dashHtml.includes('Worker Operations Overview'));
   assert.ok(dashHtml.includes('ROLE_NAV_CONFIG'));
 });
+
+test('9. Team Roster New Joiners, Secure TEMP_API Weather (Guntur Fallback + Geo), Stock Widget API & Flexible CSV Analytics', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-501', password: 'workerpass' }),
+  });
+  assert.equal(wIn.status, 200);
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  // Roster endpoint blocked for workers, accessible to managers with newly joined worker + supervisor
+  const wRoster = await httpJson('/api/roster', { headers: { Cookie: workerCookie } });
+  assert.equal(wRoster.status, 403);
+
+  const mRoster = await httpJson('/api/roster', { headers: { Cookie: mgrCookie } });
+  assert.equal(mRoster.status, 200);
+  assert.ok(mRoster.body.roster.some((p) => p.employeeId === 'EMP-501' && p.role === 'worker' && p.isNew === true));
+  assert.ok(mRoster.body.roster.some((p) => p.email === 'sup.floor@tcs-plant.in' && p.role === 'supervisor' && p.isNew === true));
+
+  // Ambient weather defaults to Guntur, Andhra Pradesh, India (16.3067, 80.4365) without leaking TEMP_API
+  const gunturWeather = await httpJson('/api/weather/ambient', { headers: { Cookie: mgrCookie } });
+  assert.equal(gunturWeather.status, 200);
+  assert.equal(gunturWeather.body.sourceMode, 'default_guntur');
+  assert.equal(Math.round(gunturWeather.body.lat * 100) / 100, 16.31);
+  assert.ok(Number.isFinite(gunturWeather.body.tempC));
+  assert.equal(JSON.stringify(gunturWeather.body).includes(process.env.TEMP_API || '__NO_KEY__'), false);
+
+  // Geo weather endpoint accepts valid coordinates
+  const geoWeather = await httpJson('/api/weather/ambient?lat=17.385&lon=78.4867', { headers: { Cookie: mgrCookie } });
+  assert.equal(geoWeather.status, 200);
+  assert.equal(geoWeather.body.sourceMode, 'geolocation');
+  assert.ok(Number.isFinite(geoWeather.body.tempC));
+
+  // Stock & Demand widget API supports default TATAMOTORS.NS & switchable tickers
+  const stockTata = await httpJson('/api/market/stock?symbol=TATAMOTORS.NS', { headers: { Cookie: mgrCookie } });
+  assert.equal(stockTata.status, 200);
+  assert.equal(stockTata.body.symbol, 'TATAMOTORS.NS');
+  assert.ok(stockTata.body.price > 0);
+  assert.ok(stockTata.body.demandRateUnitsPerHr > 0);
+
+  // Arbitrary general CSV schema works cleanly on /api/predictions/analyze-csv
+  const customCsv = 'Category,Product,Demand,Status\nEV Motors,Stator Core,120,Active\nPowertrain,Rotor Shaft,165,Urgent\nBattery,Cooling Plate,95,Normal\nEV Motors,Busbar,190,Active';
+  const genPred = await httpJson('/api/predictions/analyze-csv', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ csvText: customCsv, filename: 'general_demand.csv', commitDataset: false }),
+  });
+  assert.equal(genPred.status, 200);
+  assert.equal(genPred.body.isCustomCsvSchema, true);
+});

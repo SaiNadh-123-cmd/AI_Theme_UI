@@ -732,6 +732,29 @@
           showAlert('error', data.error || 'Account creation failed.');
           return;
         }
+        if (data.user && (data.user.role === 'worker' || data.user.role === 'supervisor')) {
+          try {
+            const key = `fg_registered_roster_${data.user.factoryCode || factoryCode}`;
+            const existing = JSON.parse(localStorage.getItem(key) || '[]');
+            const entry = {
+              id: data.user.id,
+              fullName: data.user.fullName,
+              role: data.user.role,
+              identifier: data.user.email || data.user.employeeId,
+              employeeId: data.user.employeeId || null,
+              email: data.user.email || null,
+              factoryCode: data.user.factoryCode || factoryCode,
+              zone: data.user.sector || 'Sector A — Fabrication',
+              skill: (data.user.skills && data.user.skills[0]) || (data.user.role === 'supervisor' ? 'Sector Supervisor' : 'Fabricator'),
+              shift: data.user.shift || 'Day',
+              joinedAt: new Date().toISOString(),
+              isNew: true,
+              source: 'Registered Account',
+            };
+            const deduped = [entry, ...existing.filter((x) => String(x.identifier || '').toLowerCase() !== String(entry.identifier || '').toLowerCase())];
+            localStorage.setItem(key, JSON.stringify(deduped.slice(0, 100)));
+          } catch (_) {}
+        }
         showAlert('success', `Account created for ${data.user.fullName} (${data.user.role}). Opening FactoryGuard AI...`);
         setTimeout(() => { window.location.href = '/'; }, 500);
       } catch (_) {

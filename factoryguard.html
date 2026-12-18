@@ -171,6 +171,33 @@
     ::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.02); }
     ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: rgba(var(--accent-rgb), 0.45); }
+
+    /* Animated Industrial Machine Card Icons (Lightweight GPU Transforms) */
+    @keyframes machArmSwing {
+      0%, 100% { transform: rotate(-10deg); }
+      50% { transform: rotate(12deg); }
+    }
+    @keyframes machJcbBoom {
+      0%, 100% { transform: rotate(0deg); }
+      50% { transform: rotate(-15deg); }
+    }
+    @keyframes machPressPiston {
+      0%, 100% { transform: translateY(0px); }
+      45% { transform: translateY(4px); }
+    }
+    @keyframes machRotorSpin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    @keyframes machWeldSpark {
+      0%, 100% { opacity: 0.35; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.25); }
+    }
+    .mach-running .anim-arm { transform-origin: 10px 18px; animation: machArmSwing 2.2s ease-in-out infinite; }
+    .mach-running .anim-boom { transform-origin: 12px 17px; animation: machJcbBoom 2.6s ease-in-out infinite; }
+    .mach-running .anim-piston { animation: machPressPiston 1.4s ease-in-out infinite; }
+    .mach-running .anim-rotor { transform-origin: center; animation: machRotorSpin 3.4s linear infinite; }
+    .mach-running .anim-spark { transform-origin: center; animation: machWeldSpark 0.9s ease-in-out infinite; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-white">
@@ -221,6 +248,7 @@
         <button id="pill-overview" onclick="switchModule('overview')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-ivory bg-white/10">01 OVERVIEW</button>
         <button id="pill-telemetry" onclick="switchModule('telemetry')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">02 MACHINES</button>
         <button id="pill-impact" onclick="switchModule('impact')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">03 PREDICTIONS</button>
+        <button id="pill-roster" onclick="switchModule('roster')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">TEAM ROSTER</button>
         <button id="pill-worker" onclick="switchModule('worker')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">WORKER VIEW</button>
       </nav>
 
@@ -275,6 +303,46 @@
       </div>
     </div>
   </main>
+
+  <!-- CORNER FLOATING REAL-TIME COMPANY STOCK & DEMAND WIDGET -->
+  <aside id="stock-demand-widget" class="hidden fixed bottom-16 right-4 sm:right-6 z-30 ui-layer ui-fade-target glass-panel rounded-2xl p-3.5 w-[268px] sm:w-[288px] space-y-2 border accent-border shadow-2xl" aria-label="Company Stock and Demand Context">
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+        <span id="stock-widget-feed-label" class="font-mono text-[9px] tracking-[0.14em] uppercase text-[#CBD5E1] truncate">Simulated Live Feed</span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <select id="stock-ticker-select" onchange="changeStockTicker(this.value)" class="fg-input rounded-lg px-1.5 py-0.5 font-mono text-[10px] text-white" aria-label="Select Company Ticker">
+          <option value="TATAMOTORS.NS">TATAMOTORS</option>
+          <option value="TCS.NS">TCS</option>
+          <option value="TATASTEEL.NS">TATASTEEL</option>
+          <option value="TSLA">TSLA</option>
+        </select>
+        <button id="stock-widget-toggle" type="button" onclick="toggleStockWidgetCollapse()" class="w-5 h-5 rounded-md border border-white/15 flex items-center justify-center font-mono text-[11px] text-[#CBD5E1] hover:text-white" title="Minimize/Expand Stock Widget">&minus;</button>
+      </div>
+    </div>
+    <div id="stock-widget-body" class="space-y-2">
+      <div class="flex items-baseline justify-between gap-2">
+        <div class="min-w-0">
+          <div id="stock-company-name" class="font-display text-xs font-semibold text-white truncate">Tata Motors Ltd.</div>
+          <div id="stock-company-symbol" class="font-mono text-[10px] accent-text">TATAMOTORS.NS</div>
+        </div>
+        <div class="text-right shrink-0">
+          <div id="stock-price" class="font-mono text-base font-bold text-white">&#8377;786.40</div>
+          <span id="stock-change-badge" class="inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] font-semibold bg-emerald-500/20 text-emerald-200 border-emerald-400/45">+1.42%</span>
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+        <div class="text-[10px] font-mono text-[#CBD5E1]">
+          <div>Demand Pull</div>
+          <div id="stock-demand-rate" class="text-white font-semibold">54 u/hr (+17.4%)</div>
+        </div>
+        <svg id="stock-sparkline" viewBox="0 0 96 28" class="w-24 h-7 shrink-0" aria-label="Stock trend sparkline">
+          <polyline id="stock-sparkline-line" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="2,20 18,17 34,19 50,13 66,14 82,8 94,6"></polyline>
+        </svg>
+      </div>
+    </div>
+  </aside>
 
   <!-- BOTTOM FLOATING HUD: 3D MODE SELECTOR & TELEMETRY COORDINATES -->
   <footer class="relative md:sticky bottom-0 left-0 right-0 z-30 mt-auto px-4 sm:px-8 py-3 sm:py-4 pointer-events-none bg-gradient-to-t from-obsidian/90 via-obsidian/55 to-transparent">
@@ -639,12 +707,13 @@
       { id: 'recovery',    label: '04 RECOVERY',           roles: ['manager', 'supervisor'] },
       { id: 'telemetry',   label: '05 MACHINES (1–20+)',   roles: ['manager', 'supervisor'] },
       { id: 'workforce',   label: '06 WORKFORCE',          roles: ['manager', 'supervisor'] },
-      { id: 'worker',      label: '07 WORKER PORTAL',      roles: ['worker', 'supervisor', 'manager'] },
-      { id: 'actions',     label: '08 ACTIONS',            roles: ['manager', 'supervisor'] },
-      { id: 'escalations', label: '09 ESCALATIONS',        roles: ['manager', 'supervisor'] },
-      { id: 'records',     label: '10 CSV & LOGS',         roles: ['manager', 'supervisor'] },
-      { id: 'impact',      label: '11 PREDICTIONS & IMPACT', roles: ['manager', 'supervisor'] },
-      { id: 'settings',    label: '12 THRESHOLDS',         roles: ['manager', 'supervisor'] },
+      { id: 'roster',      label: '07 TEAM ROSTER',        roles: ['manager', 'supervisor'] },
+      { id: 'worker',      label: '08 WORKER PORTAL',      roles: ['worker', 'supervisor', 'manager'] },
+      { id: 'actions',     label: '09 ACTIONS',            roles: ['manager', 'supervisor'] },
+      { id: 'escalations', label: '10 ESCALATIONS',        roles: ['manager', 'supervisor'] },
+      { id: 'records',     label: '11 CSV & LOGS',         roles: ['manager', 'supervisor'] },
+      { id: 'impact',      label: '12 PREDICTIONS & IMPACT', roles: ['manager', 'supervisor'] },
+      { id: 'settings',    label: '13 THRESHOLDS',         roles: ['manager', 'supervisor'] },
     ];
 
     const ROLE_NAV_CONFIG = {
@@ -658,13 +727,13 @@
       supervisor: {
         defaultModule: 'overview',
         allowedModules: MODULES.filter((m) => m.roles.includes('supervisor')).map((m) => m.id),
-        primaryPills: ['overview', 'telemetry', 'impact', 'worker'],
+        primaryPills: ['overview', 'telemetry', 'impact', 'roster', 'worker'],
         showTabSwitcher: true,
       },
       manager: {
         defaultModule: 'overview',
         allowedModules: MODULES.filter((m) => m.roles.includes('manager')).map((m) => m.id),
-        primaryPills: ['overview', 'telemetry', 'impact', 'worker'],
+        primaryPills: ['overview', 'telemetry', 'impact', 'roster', 'worker'],
         showTabSwitcher: true,
       },
     };
@@ -681,6 +750,8 @@
       actions: 'actions',
       machines: 'telemetry',
       telemetry: 'telemetry',
+      roster: 'roster',
+      personnel: 'roster',
       risks: 'risks',
       orders: 'orders',
       recovery: 'recovery',
@@ -697,13 +768,51 @@
     let selectedOrderForRecovery = 'ORD-4082';
     let selectedMachineForChart = 'M-201';
     let selectedRiskFilter = 'All';
+    let rosterRoleFilter = 'all';
     let aiExplanation = null;
     let csvPreviewData = null;
     let csvRawBuffer = '';
+    let csvAnalyticsState = null;
     let showChatbotInOverview = false;
     let supChatDraft = '';
     let techQueryDraft = '';
     let chatbotSending = false;
+
+    // Live Stock Widget & Ambient Weather (TEMP_API + Guntur Default) State
+    const stockWidgetState = {
+      symbol: 'TATAMOTORS.NS',
+      companyName: 'Tata Motors Ltd.',
+      currency: 'INR',
+      price: 786.4,
+      changePct: 1.42,
+      trendPoints: [778.2, 779.8, 781.1, 780.4, 783.2, 784.5, 785.1, 786.4],
+      demandRateUnitsPerHr: 54,
+      demandSurgePct: 17.4,
+      feedMode: 'Simulated Live Feed',
+      isSimulated: true,
+      collapsed: false,
+      lastServerSyncMs: 0,
+    };
+
+    const ambientWeatherState = {
+      loaded: false,
+      loading: false,
+      geoRequested: false,
+      geoDeniedReason: '',
+      lat: 16.3067,
+      lon: 80.4365,
+      locationName: 'Guntur',
+      region: 'Andhra Pradesh',
+      country: 'India',
+      tempC: 28.9,
+      humidity: 59,
+      condition: 'Clear',
+      provider: 'TEMP_API Loading...',
+      isFallback: false,
+      sourceMode: 'default_guntur',
+      updatedAt: null,
+    };
+    const machineTempStreams = {};
 
     function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
@@ -788,15 +897,8 @@
       const strip = document.getElementById('module-strip-wrap');
 
       if (!cfg.showTabSwitcher || role === 'worker') {
-        if (primaryNav) {
-          primaryNav.classList.add('hidden');
-          primaryNav.style.display = 'none';
-        }
-        if (strip) {
-          strip.classList.add('hidden');
-          strip.style.display = 'none';
-          strip.innerHTML = '';
-        }
+        if (primaryNav) primaryNav.remove();
+        if (strip) strip.remove();
         if (workerStatic) {
           workerStatic.classList.remove('hidden');
           workerStatic.style.display = 'flex';
@@ -819,7 +921,7 @@
           .map((m) => `<button onclick="switchModule('${m.id}')" class="mod-pill ${activeModule === m.id ? 'active' : ''} px-3 py-1.5 rounded-xl border border-white/10 font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hover:text-white transition-all">${esc(m.label)}</button>`)
           .join('');
       }
-      ['overview', 'telemetry', 'impact', 'worker'].forEach((id) => {
+      ['overview', 'telemetry', 'impact', 'roster', 'worker'].forEach((id) => {
         const p = document.getElementById(`pill-${id}`);
         if (!p) return;
         const allowed = cfg.primaryPills.includes(id);
@@ -865,12 +967,24 @@
         case 'risks': root.innerHTML = renderRisksModule(); break;
         case 'orders': root.innerHTML = renderOrdersAndDemandModule(); break;
         case 'recovery': root.innerHTML = await renderRecoveryModule(); break;
-        case 'telemetry': root.innerHTML = renderMachinesAndTelemetryModule(); requestAnimationFrame(drawTelemetryCharts); break;
+        case 'telemetry':
+          if (!ambientWeatherState.loaded && !ambientWeatherState.loading) fetchAmbientWeather(false);
+          seedMachineTempStreams();
+          root.innerHTML = renderMachinesAndTelemetryModule();
+          requestAnimationFrame(() => {
+            drawTelemetryCharts();
+            drawAllMiniTempCharts();
+          });
+          break;
         case 'workforce': root.innerHTML = renderWorkforceModule(); break;
+        case 'roster': root.innerHTML = renderRosterModule(); break;
         case 'actions': root.innerHTML = renderActionsModule(); break;
         case 'escalations': root.innerHTML = renderEscalationsModule(); break;
         case 'records': root.innerHTML = renderRecordsModule(); break;
-        case 'impact': root.innerHTML = renderImpactModule(); break;
+        case 'impact':
+          root.innerHTML = renderImpactModule();
+          if (csvAnalyticsState) requestAnimationFrame(renderCsvAnalyticsCharts);
+          break;
         case 'settings': root.innerHTML = renderSettingsModule(); break;
       }
     }
@@ -1203,19 +1317,252 @@
         </div>`;
     }
 
-    // 5. NUMBERED MACHINE FLEET (1–20, 21+) + ASSIGNED MEMBERS + LIVE TELEMETRY CHARTS
+    // Animated lightweight SVG industrial machine icon per card (JCB/Loader, Robotic Arm, Press, Welder)
+    function renderAnimatedMachineIcon(m) {
+      const running = m.operationalStatus === 'Online';
+      const kind = m.processType === 'Assembly-QA' ? 'jcb'
+        : m.processType === 'Press-Form' ? 'press'
+        : m.processType === 'Weld-Frame' ? 'weld'
+        : 'arm';
+      const strokeCol = running ? 'var(--accent-primary)' : '#F59E0B';
+      if (kind === 'jcb') {
+        return `
+          <div class="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 ${running ? 'mach-running' : ''}" title="Heavy Industrial Loader Unit">
+            <svg viewBox="0 0 28 28" class="w-6 h-6" fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="15" width="11" height="6" rx="1.5" fill="rgba(56,189,248,0.14)" />
+              <circle cx="6.5" cy="22.5" r="2" />
+              <circle cx="11.5" cy="22.5" r="2" />
+              <path d="M5 15V11h5l2 4" />
+              <g class="anim-boom">
+                <path d="M12 17L19 10l4 4" />
+                <path d="M22 14l2.5 3.5-3 1.2z" fill="${strokeCol}" />
+              </g>
+            </svg>
+          </div>`;
+      }
+      if (kind === 'press') {
+        return `
+          <div class="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 ${running ? 'mach-running' : ''}" title="Hydraulic Stamping Press">
+            <svg viewBox="0 0 28 28" class="w-6 h-6" fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 23h20M6 23V6h16v17" />
+              <g class="anim-piston">
+                <path d="M14 6v7" />
+                <rect x="9" y="13" width="10" height="4" rx="1" fill="rgba(56,189,248,0.2)" />
+              </g>
+            </svg>
+          </div>`;
+      }
+      if (kind === 'weld') {
+        return `
+          <div class="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 ${running ? 'mach-running' : ''}" title="Robotic Welding Cell">
+            <svg viewBox="0 0 28 28" class="w-6 h-6" fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="20" width="9" height="4" rx="1" />
+              <g class="anim-arm">
+                <path d="M8.5 20L14 10l5 4" />
+                <circle class="anim-spark" cx="20.5" cy="15.5" r="2.2" fill="#FBBF24" stroke="none" />
+              </g>
+            </svg>
+          </div>`;
+      }
+      return `
+        <div class="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 ${running ? 'mach-running' : ''}" title="CNC Robotic Cell">
+          <svg viewBox="0 0 28 28" class="w-6 h-6" fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="21" width="10" height="3.5" rx="1" />
+            <g class="anim-arm">
+              <path d="M9 21L13 11l6.5 2" />
+              <circle cx="13" cy="11" r="1.6" fill="${strokeCol}" />
+            </g>
+            <circle class="anim-rotor" cx="21" cy="19" r="3.2" stroke-dasharray="3 2" />
+          </svg>
+        </div>`;
+    }
+
+    function computeMachineOffsetC(m, idx) {
+      const loadRatio = m.capacityUnits > 0 ? m.workloadUnits / m.capacityUnits : 0.5;
+      const baseHeat = m.operationalStatus === 'Maintenance Hold' ? 42 : m.operationalStatus === 'Warning' ? 35 : 18 + loadRatio * 20;
+      const jitterSeed = ((m.machineNumber || idx + 1) * 7) % 9;
+      return Math.round((baseHeat + jitterSeed * 0.45) * 10) / 10;
+    }
+
+    function seedMachineTempStreams() {
+      const machines = appState?.machines || [];
+      const baseAmbient = Number.isFinite(Number(ambientWeatherState.tempC)) ? Number(ambientWeatherState.tempC) : 28.9;
+      machines.forEach((m, idx) => {
+        if (!Array.isArray(machineTempStreams[m.id]) || machineTempStreams[m.id].length < 8) {
+          const off = computeMachineOffsetC(m, idx);
+          machineTempStreams[m.id] = Array.from({ length: 14 }, (_, k) => {
+            const wave = Math.sin(k * 0.7 + idx) * 0.9 + Math.cos(k * 0.4) * 0.5;
+            return Math.round((baseAmbient + off + wave) * 10) / 10;
+          });
+        }
+      });
+    }
+
+    function tickMachineTempStreams() {
+      const machines = appState?.machines || [];
+      const baseAmbient = Number.isFinite(Number(ambientWeatherState.tempC)) ? Number(ambientWeatherState.tempC) : 28.9;
+      machines.forEach((m, idx) => {
+        const off = computeMachineOffsetC(m, idx);
+        const series = machineTempStreams[m.id] || [];
+        const prev = series.length ? series[series.length - 1] : baseAmbient + off;
+        const target = baseAmbient + off + Math.sin(Date.now() / 4000 + idx) * 1.1;
+        const nextVal = Math.round((prev * 0.6 + target * 0.4 + (Math.random() - 0.5) * 0.4) * 10) / 10;
+        series.push(nextVal);
+        if (series.length > 16) series.shift();
+        machineTempStreams[m.id] = series;
+
+        const valEl = document.getElementById(`mach-live-temp-${m.id}`);
+        if (valEl) valEl.textContent = `${nextVal.toFixed(1)}°C`;
+      });
+      if (activeModule === 'telemetry') {
+        drawAllMiniTempCharts();
+        drawTelemetryCharts();
+      }
+    }
+
+    async function fetchAmbientWeather(useGeoCoords = false, lat = null, lon = null) {
+      ambientWeatherState.loading = true;
+      try {
+        const qs = useGeoCoords && Number.isFinite(lat) && Number.isFinite(lon)
+          ? `?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
+          : '';
+        const data = await api(`/api/weather/ambient${qs}`);
+        ambientWeatherState.loaded = true;
+        ambientWeatherState.lat = data.lat;
+        ambientWeatherState.lon = data.lon;
+        ambientWeatherState.locationName = data.locationName || 'Guntur';
+        ambientWeatherState.region = data.region || 'Andhra Pradesh';
+        ambientWeatherState.country = data.country || 'India';
+        ambientWeatherState.tempC = Number(data.tempC);
+        ambientWeatherState.humidity = data.humidity;
+        ambientWeatherState.condition = data.condition || 'Clear';
+        ambientWeatherState.provider = data.provider || 'TEMP_API Live Feed';
+        ambientWeatherState.isFallback = Boolean(data.isFallback);
+        ambientWeatherState.sourceMode = data.sourceMode || 'default_guntur';
+        ambientWeatherState.updatedAt = data.updatedAt;
+      } catch (_) {
+        ambientWeatherState.loaded = true;
+        ambientWeatherState.isFallback = true;
+        ambientWeatherState.provider = 'Simulated Ambient Fallback';
+        ambientWeatherState.locationName = 'Guntur';
+        ambientWeatherState.region = 'Andhra Pradesh';
+        ambientWeatherState.country = 'India';
+      } finally {
+        ambientWeatherState.loading = false;
+        seedMachineTempStreams();
+        if (activeModule === 'telemetry') {
+          await renderActiveModule();
+        }
+      }
+    }
+
+    function enableLocationWeather() {
+      ambientWeatherState.geoRequested = true;
+      ambientWeatherState.geoDeniedReason = '';
+      if (!navigator.geolocation) {
+        ambientWeatherState.geoDeniedReason = 'Geolocation not supported by browser — using Guntur, Andhra Pradesh, India.';
+        showToast(ambientWeatherState.geoDeniedReason);
+        fetchAmbientWeather(false);
+        return;
+      }
+      showToast('Requesting browser location for ambient temperature...');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          ambientWeatherState.geoDeniedReason = '';
+          fetchAmbientWeather(true, pos.coords.latitude, pos.coords.longitude);
+        },
+        () => {
+          ambientWeatherState.geoDeniedReason = 'Location permission denied/unavailable — using default Guntur, Andhra Pradesh, India.';
+          showToast(ambientWeatherState.geoDeniedReason);
+          fetchAmbientWeather(false);
+        },
+        { timeout: 6000, maximumAge: 120000 }
+      );
+    }
+
+    function drawMiniTempCanvas(canvas, values, warn, crit) {
+      if (!canvas || !values || !values.length) return;
+      const w = canvas.clientWidth || 180;
+      const h = canvas.clientHeight || 36;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(140, Math.floor(w * dpr));
+      canvas.height = Math.max(32, Math.floor(h * dpr));
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const minV = Math.min(...values) - 2;
+      const maxV = Math.max(...values) + 2;
+      const span = Math.max(1, maxV - minV);
+      const mapX = (i) => (values.length > 1 ? (i / (values.length - 1)) * (w - 8) + 4 : w / 2);
+      const mapY = (v) => h - 5 - ((v - minV) / span) * (h - 10);
+
+      const latest = values[values.length - 1];
+      const stroke = latest >= crit ? '#FB7185' : latest >= warn ? '#FBBF24' : '#38BDF8';
+      const fill = latest >= crit ? 'rgba(251,113,133,0.16)' : latest >= warn ? 'rgba(251,191,36,0.16)' : 'rgba(56,189,248,0.16)';
+
+      ctx.beginPath();
+      values.forEach((v, i) => {
+        const x = mapX(i), y = mapY(v);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.lineTo(mapX(values.length - 1), h - 2);
+      ctx.lineTo(mapX(0), h - 2);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+
+    function drawAllMiniTempCharts() {
+      const th = appState?.thresholds || { tempWarningC: 78, tempCriticalC: 88 };
+      document.querySelectorAll('canvas.machine-mini-temp-chart').forEach((c) => {
+        const mid = c.getAttribute('data-machine-id');
+        if (mid && machineTempStreams[mid]) {
+          drawMiniTempCanvas(c, machineTempStreams[mid], th.tempWarningC, th.tempCriticalC);
+        }
+      });
+    }
+
+    // 5. NUMBERED MACHINE FLEET (1–20, 21+) + ASSIGNED MEMBERS + LIVE TEMP_API TELEMETRY CHARTS
     function renderMachinesAndTelemetryModule() {
       const machines = [...(appState.machines || [])].sort((a, b) => (a.machineNumber || 999) - (b.machineNumber || 999));
       if (!machines.some((m) => m.id === selectedMachineForChart) && machines[0]) selectedMachineForChart = machines[0].id;
-      const recs = appState.records.filter((r) => r.machine === selectedMachineForChart).sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
+      seedMachineTempStreams();
       const th = appState.thresholds;
+      const aw = ambientWeatherState;
+      const locLabel = [aw.locationName, aw.region, aw.country].filter(Boolean).join(', ');
 
       return `
+        <!-- Ambient Temperature Sensor Notice & Geolocation / Guntur Fallback Banner -->
+        <div id="ambient-temp-banner" class="glass-panel rounded-2xl p-4 sm:p-5 border border-sky-400/35 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase">
+              <span class="px-2 py-0.5 rounded-full border ${aw.isFallback ? 'bg-amber-500/20 border-amber-400/40 text-amber-200' : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'} font-semibold">
+                ${aw.isFallback ? 'SIMULATED AMBIENT BASELINE' : 'TEMP_API LIVE SENSOR BASELINE'}
+              </span>
+              <span class="text-[#CBD5E1]">${esc(locLabel)} (${Number(aw.lat).toFixed(2)}, ${Number(aw.lon).toFixed(2)})</span>
+            </div>
+            <p class="text-xs sm:text-sm text-white font-medium">Since machines are not connected to physical sensor hardware, ambient temperature is used from your current location.</p>
+            ${aw.geoDeniedReason ? `<p class="font-mono text-[11px] text-amber-300">${esc(aw.geoDeniedReason)}</p>` : ''}
+          </div>
+          <div class="flex flex-wrap items-center gap-3 shrink-0">
+            <div class="rounded-xl bg-[#040712]/80 border border-white/10 px-3.5 py-2 text-right font-mono">
+              <div class="text-[9px] uppercase text-[#CBD5E1]">Ambient (${esc(aw.locationName)})</div>
+              <div class="text-base font-bold accent-text">${Number(aw.tempC).toFixed(1)}°C <span class="text-[11px] text-[#CBD5E1] font-normal">• ${aw.humidity ?? 58}% RH • ${esc(aw.condition)}</span></div>
+            </div>
+            <button id="btn-enable-location" type="button" onclick="enableLocationWeather()" class="px-4 py-2.5 rounded-xl bg-ivory text-obsidian font-mono text-xs font-semibold hover:bg-white transition-all">Enable Location</button>
+          </div>
+        </div>
+
         <div class="glass-panel rounded-2xl p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
             <div>
               <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">NUMBERED PRODUCTION FLEET (#1 – #${machines.length})</div>
-              <h1 class="font-display text-xl font-medium text-white">Assigned Members, Live Workload &amp; Supply Allocation</h1>
+              <h1 class="font-display text-xl font-medium text-white">Assigned Members, Live Workload, Thermal Graphs &amp; Supply</h1>
             </div>
             <span class="font-mono text-xs text-white">${machines.length} Machines Configured (Next Tech Unit: #${machines.length + 1})</span>
           </div>
@@ -1224,17 +1571,33 @@
             ${machines.map((m, idx) => {
               const num = m.machineNumber || (idx + 1);
               const loadPct = m.capacityUnits > 0 ? Math.min(100, Math.round((m.workloadUnits / m.capacityUnits) * 100)) : 0;
+              const stream = machineTempStreams[m.id] || [Number(aw.tempC) + 20];
+              const liveTemp = stream[stream.length - 1];
+              const tempStatusColor = liveTemp >= th.tempCriticalC ? 'text-rose-300' : liveTemp >= th.tempWarningC ? 'text-amber-300' : 'text-sky-300';
               return `
-                <div onclick="selectedMachineForChart='${esc(m.id)}'; renderActiveModule();" class="cursor-pointer rounded-xl bg-[#040712]/70 border ${selectedMachineForChart === m.id ? 'accent-border' : 'border-slate-400/20'} p-3.5 space-y-2 text-xs hover:border-white/30 transition-all">
-                  <div class="flex items-center justify-between">
-                    <span class="font-mono font-bold text-white">#${num} • ${esc(m.id)}</span>
-                    <span class="px-2 py-0.5 rounded-full border font-mono text-[9px] ${badgeClass(m.operationalStatus)}">${esc(m.operationalStatus)}</span>
+                <div onclick="selectedMachineForChart='${esc(m.id)}'; renderActiveModule();" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${selectedMachineForChart === m.id ? 'accent-border' : 'border-slate-400/20'} p-3.5 space-y-2 text-xs hover:border-white/30 transition-all">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      ${renderAnimatedMachineIcon(m)}
+                      <div class="min-w-0">
+                        <div class="font-mono font-bold text-white">#${num} • ${esc(m.id)}</div>
+                        <div class="font-semibold text-white truncate" title="${esc(m.name)}">${esc(m.name)}</div>
+                      </div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full border font-mono text-[9px] shrink-0 ${badgeClass(m.operationalStatus)}">${esc(m.operationalStatus)}</span>
                   </div>
-                  <div class="font-semibold text-white truncate">${esc(m.name)}</div>
-                  <div class="text-[11px] text-[#CBD5E1]">${esc(m.sector)} • ${esc(m.processType)}</div>
+                  <div class="text-[11px] text-[#CBD5E1] truncate">${esc(m.sector)} • ${esc(m.processType)}</div>
                   <div class="space-y-1">
                     <div class="flex justify-between font-mono text-[10px] text-[#CBD5E1]"><span>Workload</span><span>${m.workloadUnits}/${m.capacityUnits}u (${loadPct}%)</span></div>
                     <div class="w-full h-1.5 bg-white/10 rounded-full overflow-hidden"><div class="h-full accent-bg" style="width:${loadPct}%"></div></div>
+                  </div>
+                  <!-- Compact Live Temperature Monitoring Card with Real-Time Updating Graph -->
+                  <div class="rounded-lg bg-black/45 border border-white/10 p-2 space-y-1">
+                    <div class="flex items-center justify-between font-mono text-[10px]">
+                      <span class="text-[#CBD5E1]">LIVE TEMP (${aw.isFallback ? 'SIM' : 'TEMP_API'})</span>
+                      <span id="mach-live-temp-${esc(m.id)}" class="font-bold ${tempStatusColor}">${liveTemp.toFixed(1)}°C</span>
+                    </div>
+                    <canvas class="machine-mini-temp-chart w-full h-9 block" data-machine-id="${esc(m.id)}"></canvas>
                   </div>
                   <div class="font-mono text-[10px] text-[#CBD5E1]">Supply: <span class="${m.supplyUnitsAvail < m.supplyUnitsReq ? 'text-amber-300' : 'text-emerald-300'}">${m.supplyUnitsAvail}/${m.supplyUnitsReq}</span> • Order: <span class="accent-text">${esc(m.assignedOrderId || 'Standby')}</span></div>
                   <div class="font-mono text-[10px] text-emerald-300 truncate">Crew (${(m.assignedMembers || []).length}): ${esc((m.assignedMembers || []).join(', ') || 'Needs Crew')}</div>
@@ -1246,8 +1609,8 @@
         <div class="glass-panel rounded-2xl p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="font-mono text-[10px] uppercase accent-text font-semibold">SENSOR TELEMETRY INSPECTOR</div>
-              <h2 class="font-display text-lg font-medium text-white">Machine ${esc(selectedMachineForChart)} Historical Trends</h2>
+              <div class="font-mono text-[10px] uppercase accent-text font-semibold">SENSOR TELEMETRY INSPECTOR (${esc(aw.provider)})</div>
+              <h2 class="font-display text-lg font-medium text-white">Machine ${esc(selectedMachineForChart)} Live Thermal &amp; Historical Trends</h2>
             </div>
             <select onchange="selectedMachineForChart=this.value; renderActiveModule();" class="fg-input rounded-xl px-3 py-1.5 text-xs font-mono">
               ${machines.map((m) => `<option value="${esc(m.id)}" ${m.id === selectedMachineForChart ? 'selected' : ''}>${esc(m.id)} — ${esc(m.name)}</option>`).join('')}
@@ -1255,7 +1618,7 @@
           </div>
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div class="rounded-xl bg-[#040712]/75 border border-white/10 p-4 space-y-2">
-              <div class="flex justify-between text-xs"><span class="text-white font-semibold">Temperature (°C)</span><span class="font-mono text-amber-300">Warn ${th.tempWarningC} / Crit ${th.tempCriticalC}</span></div>
+              <div class="flex justify-between text-xs"><span class="text-white font-semibold">Temperature (°C) — Ambient Baseline ${Number(aw.tempC).toFixed(1)}°C</span><span class="font-mono text-amber-300">Warn ${th.tempWarningC} / Crit ${th.tempCriticalC}</span></div>
               <canvas id="chart-temp" class="w-full h-40 block"></canvas>
             </div>
             <div class="rounded-xl bg-[#040712]/75 border border-white/10 p-4 space-y-2">
@@ -1269,8 +1632,11 @@
     function drawTelemetryCharts() {
       const recs = appState.records.filter((r) => r.machine === selectedMachineForChart).sort((a, b) => (a.timestampMs || 0) - (b.timestampMs || 0));
       const th = appState.thresholds;
-      drawSeriesChart('chart-temp', recs.map((r) => r.tempC), th.tempWarningC, th.tempCriticalC, '#38BDF8', 50, 105);
-      drawSeriesChart('chart-vib', recs.map((r) => r.vibMmS), th.vibWarningMmS, th.vibCriticalMmS, '#10B981', 0, 9);
+      const liveTempSeries = machineTempStreams[selectedMachineForChart] || [];
+      const tempVals = recs.some((r) => r.tempC !== null) ? [...recs.map((r) => r.tempC), ...liveTempSeries.slice(-6)] : liveTempSeries;
+      const vibVals = recs.some((r) => r.vibMmS !== null) ? recs.map((r) => r.vibMmS) : [1.8, 1.9, 2.1, 2.0, 2.2, 2.1, 2.0, 2.2];
+      drawSeriesChart('chart-temp', tempVals, th.tempWarningC, th.tempCriticalC, '#38BDF8', Math.min(20, Number(ambientWeatherState.tempC || 28)), 105);
+      drawSeriesChart('chart-vib', vibVals, th.vibWarningMmS, th.vibCriticalMmS, '#10B981', 0, 9);
     }
 
     function drawSeriesChart(id, values, warn, crit, color, minV, maxV) {
@@ -1582,6 +1948,92 @@
         </div>`;
     }
 
+    // 7. TEAM ROSTER / PERSONNEL & NEW JOINERS (Manager & Supervisor Only)
+    function getMergedTeamRoster() {
+      const serverList = Array.isArray(appState?.teamRoster) ? appState.teamRoster : [];
+      let localList = [];
+      try {
+        const key = `fg_registered_roster_${appState?.factory?.factoryCode || '988573'}`;
+        localList = JSON.parse(localStorage.getItem(key) || '[]');
+      } catch (_) {}
+      const map = new Map();
+      [...serverList, ...localList].forEach((p) => {
+        const idKey = String(p.identifier || p.email || p.employeeId || p.fullName).toLowerCase();
+        if (!map.has(idKey)) map.set(idKey, p);
+      });
+      return [...map.values()].sort((a, b) => {
+        if (Boolean(a.isNew) !== Boolean(b.isNew)) return a.isNew ? -1 : 1;
+        return (Date.parse(b.joinedAt) || 0) - (Date.parse(a.joinedAt) || 0);
+      });
+    }
+
+    function renderRosterModule() {
+      const all = getMergedTeamRoster();
+      const workersCount = all.filter((p) => p.role === 'worker').length;
+      const supervisorsCount = all.filter((p) => p.role === 'supervisor').length;
+      const newCount = all.filter((p) => p.isNew).length;
+      const filtered = all.filter((p) => {
+        if (rosterRoleFilter === 'workers') return p.role === 'worker';
+        if (rosterRoleFilter === 'supervisors') return p.role === 'supervisor';
+        return true;
+      });
+
+      const filters = [
+        { key: 'all', label: `All (${all.length})` },
+        { key: 'workers', label: `Workers (${workersCount})` },
+        { key: 'supervisors', label: `Supervisors (${supervisorsCount})` },
+      ];
+
+      return `
+        <div id="team-roster-panel" class="glass-panel rounded-2xl p-5 space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">PERSONNEL &amp; NEW JOINERS DIRECTORY</div>
+              <h1 class="font-display text-xl font-medium text-white">Team Roster (${all.length} Registered &amp; Active Personnel • ${newCount} New)</h1>
+            </div>
+            <div class="flex flex-wrap gap-1.5" role="group" aria-label="Roster Role Filter">
+              ${filters.map((f) => `<button id="roster-filter-${f.key}" onclick="rosterRoleFilter='${f.key}'; renderActiveModule();" class="px-3 py-1.5 rounded-xl font-mono text-[11px] border transition-all ${rosterRoleFilter === f.key ? 'accent-border accent-soft-bg text-white font-semibold' : 'border-white/10 text-[#CBD5E1] hover:text-white'}">${esc(f.label)}</button>`).join('')}
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left">
+              <thead class="font-mono text-[10px] uppercase text-[#CBD5E1] border-b border-white/10">
+                <tr>
+                  <th class="py-2 pr-3">Full Name</th>
+                  <th class="py-2 pr-3">Role</th>
+                  <th class="py-2 pr-3">Email / ID</th>
+                  <th class="py-2 pr-3">Factory Code / Zone</th>
+                  <th class="py-2 pr-3">Shift &amp; Skill</th>
+                  <th class="py-2">Joined Timestamp</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/5">
+                ${filtered.map((p) => {
+                  const joinedStr = p.joinedAt ? new Date(p.joinedAt).toLocaleString() : 'Seeded';
+                  return `
+                    <tr class="${p.isNew ? 'bg-emerald-500/[0.06]' : ''}">
+                      <td class="py-2.5 pr-3">
+                        <div class="flex items-center gap-2">
+                          <span class="font-semibold text-white">${esc(p.fullName)}</span>
+                          ${p.isNew ? '<span class="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 font-mono text-[9px] font-bold uppercase">New</span>' : ''}
+                        </div>
+                      </td>
+                      <td class="py-2.5 pr-3">
+                        <span class="px-2 py-0.5 rounded-full border font-mono text-[10px] uppercase ${p.role === 'supervisor' ? 'bg-purple-500/20 border-purple-400/45 text-purple-200' : 'bg-sky-500/20 border-sky-400/45 text-sky-200'}">${esc(p.role)}</span>
+                      </td>
+                      <td class="py-2.5 pr-3 font-mono accent-text font-semibold">${esc(p.identifier || p.email || p.employeeId || 'N/A')}</td>
+                      <td class="py-2.5 pr-3 text-[#CBD5E1]"><span class="font-mono text-white">${esc(p.factoryCode)}</span> • ${esc(p.zone || 'Plant Floor')}</td>
+                      <td class="py-2.5 pr-3 font-mono text-[#CBD5E1]">${esc(p.shift || 'Day')} • ${esc(p.skill || 'Operations')}</td>
+                      <td class="py-2.5 font-mono text-[11px] text-[#CBD5E1]">${esc(joinedStr)}</td>
+                    </tr>`;
+                }).join('') || '<tr><td colspan="6" class="py-6 text-center text-[#CBD5E1]">No matching workers or supervisors found.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
     function renderActionsModule() {
       const statuses = ['Pending', 'Acknowledged', 'In Progress', 'Blocked', 'Completed', 'Cancelled'];
       return `
@@ -1654,19 +2106,20 @@
         </div>`;
     }
 
-    // 11. MANAGER CSV FUTURE PREDICTION DASHBOARD (Demand, Supply Needed, Workers Needed, Systems Failing + Business Impact & Customers)
+    // 12. MANAGER CSV FUTURE PREDICTION DASHBOARD (CSV Bar/Pie/Today-Tomorrow Forecast Charts + FactoryGuard Pillars + Business Impact)
     function renderImpactModule() {
       const bi = appState.businessImpact;
       const customers = appState.evaluation.customerAnalytics || [];
       const pr = appState.latestPredictionReport;
+      const ca = csvAnalyticsState;
 
       return `
-        <!-- CSV Upload & Predictive Future Demand / Supply / Workers / Machine Failure Analyzer -->
+        <!-- CSV Upload & Auto-Generated Visual Analytics + Today/Tomorrow Demand Prediction -->
         <div class="glass-panel rounded-2xl p-5 space-y-4 text-xs">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
             <div>
               <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">MANAGER CSV ANALYTICS &amp; AI FUTURE PREDICTION DASHBOARD</div>
-              <h1 class="font-display text-xl font-medium text-white">Predict Future Demand, Supply Increase, Workers Needed &amp; Systems That May Fail</h1>
+              <h1 class="font-display text-xl font-medium text-white">CSV Charts, Today &amp; Tomorrow Demand Forecast, Supply &amp; Failure Risk</h1>
             </div>
             <div class="flex flex-wrap gap-2">
               <button onclick="runCsvPredictionAnalysis(true)" id="btn-run-prediction" class="px-4 py-2 rounded-xl bg-ivory text-obsidian font-mono font-semibold hover:bg-white">PREDICT FROM CSV / ACTIVE DATA</button>
@@ -1680,13 +2133,89 @@
               <input id="pred-csv-file" type="file" accept=".csv,text/csv" onchange="handlePredCsvPick(event)" class="block w-full text-[#CBD5E1] text-[11px]" />
             </div>
             <div class="lg:col-span-8">
-              <textarea id="pred-csv-text" rows="2" placeholder="Optional: upload CSV file above or paste rows here, or click PREDICT FROM CSV / ACTIVE DATA to forecast from loaded factory records..." class="fg-input w-full rounded-xl p-2.5 font-mono text-[11px]">${esc(csvRawBuffer)}</textarea>
+              <textarea id="pred-csv-text" rows="2" placeholder="Upload any .csv file above or paste CSV rows here, then click PREDICT FROM CSV / ACTIVE DATA..." class="fg-input w-full rounded-xl p-2.5 font-mono text-[11px]">${esc(csvRawBuffer)}</textarea>
             </div>
           </div>
 
           ${
+            ca
+              ? `<div id="csv-visual-analytics" class="space-y-4 pt-2">
+                  <!-- Parsed CSV Summary Banner -->
+                  <div id="csv-parsed-summary" class="rounded-xl bg-[#040712]/85 border border-emerald-400/35 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="space-y-0.5">
+                      <div class="font-mono text-[10px] text-emerald-300 font-semibold uppercase">CSV PARSED SUCCESSFULLY</div>
+                      <div class="text-sm font-semibold text-white">File: <span class="accent-text font-mono">${esc(ca.filename)}</span> &bull; <span class="font-mono">${ca.totalRows}</span> rows loaded &bull; Metric: <span class="font-mono text-sky-300">${esc(ca.metricColumn)}</span></div>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5 font-mono text-[10px] text-[#CBD5E1]">
+                      ${(ca.headers || []).slice(0, 6).map((h) => `<span class="px-2 py-0.5 rounded bg-white/10 border border-white/10">${esc(h)}</span>`).join('')}
+                      ${ca.headers.length > 6 ? `<span class="px-2 py-0.5 rounded bg-white/5">+${ca.headers.length - 6} cols</span>` : ''}
+                    </div>
+                  </div>
+
+                  <!-- Today's & Tomorrow's Demand Prediction KPI Cards -->
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="rounded-xl bg-[#040712]/75 border border-sky-400/35 p-4 space-y-1">
+                      <div class="font-mono text-[10px] accent-text font-semibold uppercase">TODAY'S PREDICTED DEMAND</div>
+                      <div id="kpi-today-demand" class="font-display text-2xl font-bold text-white">${ca.forecast.todayPredicted.toLocaleString()} <span class="font-mono text-xs text-sky-300">${ca.forecast.todayDeltaPct >= 0 ? '+' : ''}${ca.forecast.todayDeltaPct}% vs avg</span></div>
+                      <div class="text-[#CBD5E1]">Moving Avg + Linear Trend (${esc(ca.metricColumn)})</div>
+                    </div>
+                    <div class="rounded-xl bg-[#040712]/75 border border-emerald-400/35 p-4 space-y-1">
+                      <div class="font-mono text-[10px] text-emerald-300 font-semibold uppercase">TOMORROW'S PREDICTED DEMAND</div>
+                      <div id="kpi-tomorrow-demand" class="font-display text-2xl font-bold text-white">${ca.forecast.tomorrowPredicted.toLocaleString()} <span class="font-mono text-xs text-emerald-300">${ca.forecast.tomorrowDeltaPct >= 0 ? '+' : ''}${ca.forecast.tomorrowDeltaPct}% vs today</span></div>
+                      <div class="text-[#CBD5E1]">2-Step Forward Projection (${esc(ca.forecast.trendDirection)} trend)</div>
+                    </div>
+                    <div class="rounded-xl bg-[#040712]/75 border border-amber-400/30 p-4 space-y-1">
+                      <div class="font-mono text-[10px] text-amber-300 font-semibold uppercase">CSV HISTORICAL BASELINE AVG</div>
+                      <div class="font-display text-2xl font-bold text-white">${ca.forecast.baselineAvg.toLocaleString()} <span class="font-mono text-xs text-amber-300">AVG / ROW</span></div>
+                      <div class="text-[#CBD5E1]">Total Sum: ${ca.forecast.totalMetricSum.toLocaleString()} across ${ca.totalRows} rows</div>
+                    </div>
+                  </div>
+
+                  <!-- Auto-Generated Bar Chart, Pie Chart & Today vs Tomorrow Comparison Chart -->
+                  <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div class="rounded-xl bg-[#040712]/75 border border-white/10 p-4 space-y-2">
+                      <div class="flex justify-between items-center font-mono text-[10px]">
+                        <span class="accent-text font-semibold uppercase">BAR CHART: BY ${esc(ca.categoryColumn)}</span>
+                        <span class="text-[#CBD5E1]">${ca.barData.length} groups</span>
+                      </div>
+                      <canvas id="pred-bar-chart" class="w-full h-52 block"></canvas>
+                    </div>
+
+                    <div class="rounded-xl bg-[#040712]/75 border border-white/10 p-4 space-y-2">
+                      <div class="flex justify-between items-center font-mono text-[10px]">
+                        <span class="text-purple-300 font-semibold uppercase">PIE CHART: SHARE BY ${esc(ca.pieColumn)}</span>
+                        <span class="text-[#CBD5E1]">${ca.pieData.length} slices</span>
+                      </div>
+                      <div class="grid grid-cols-12 gap-2 items-center">
+                        <div class="col-span-7"><canvas id="pred-pie-chart" class="w-full h-48 block"></canvas></div>
+                        <div id="pred-pie-legend" class="col-span-5 space-y-1.5 text-[10px] font-mono max-h-48 overflow-y-auto">
+                          ${ca.pieData.map((s) => `
+                            <div class="flex items-center justify-between gap-1.5">
+                              <span class="flex items-center gap-1.5 truncate"><span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background:${s.color}"></span><span class="truncate text-white" title="${esc(s.label)}">${esc(s.label)}</span></span>
+                              <span class="text-[#CBD5E1] shrink-0">${s.pct}%</span>
+                            </div>`).join('')}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="rounded-xl bg-[#040712]/75 border border-white/10 p-4 space-y-2">
+                      <div class="flex justify-between items-center font-mono text-[10px]">
+                        <span class="text-emerald-300 font-semibold uppercase">DEMAND COMPARISON: AVG vs TODAY vs TOMORROW</span>
+                        <span class="text-[#CBD5E1]">Forecast</span>
+                      </div>
+                      <canvas id="pred-trend-chart" class="w-full h-52 block"></canvas>
+                    </div>
+                  </div>
+                </div>`
+              : `<div id="csv-empty-state" class="rounded-xl bg-[#040712]/65 border border-dashed border-white/20 p-6 text-center space-y-2">
+                  <div class="font-mono text-xs accent-text font-semibold uppercase">No CSV Uploaded Yet</div>
+                  <p class="text-[#CBD5E1] max-w-xl mx-auto">Upload any <code class="text-white">.csv</code> file using the file picker above (or paste CSV rows) to automatically generate the Category/Machine Bar Chart, Distribution Pie Chart, and Today's &amp; Tomorrow's Demand Prediction.</p>
+                </div>`
+          }
+
+          ${
             pr
-              ? `<div class="space-y-4 pt-2">
+              ? `<div class="space-y-4 pt-2 border-t border-white/10">
                   <div class="rounded-xl bg-[#040712]/85 border border-sky-400/35 p-4 space-y-2">
                     <div class="flex flex-wrap justify-between gap-2 font-mono text-[10px]">
                       <span class="accent-text font-semibold">AI PREDICTION SYNTHESIS (${esc(pr.aiSummary?.provider || 'Forecast Engine')}) • ${esc(pr.csvFilename)} (${pr.analyzedRowsCount} rows)</span>
@@ -1764,7 +2293,7 @@
                     </div>
                   </div>
                 </div>`
-              : `<div class="rounded-xl bg-[#040712]/60 border border-white/10 p-4 text-[#CBD5E1]">Upload a CSV file or click <strong>PREDICT FROM CSV / ACTIVE DATA</strong> above to generate Future Demand, Supply Increase, Extra Workers Needed, and Failure-Risk Forecasts using your configured API key.</div>`
+              : ''
           }
         </div>
 
@@ -1903,25 +2432,352 @@
         showToast('CSV analyzed and Future Prediction Dashboard updated.');
       } catch (e) { showToast(e.message, true); }
     }
+    // =========================================================================
+    // 4. FLEXIBLE CSV VISUAL ANALYTICS & TODAY / TOMORROW DEMAND PREDICTION ENGINE
+    // =========================================================================
+    const CHART_PALETTE = ['#38BDF8', '#10B981', '#818CF8', '#F59E0B', '#F43F5E', '#22D3EE', '#A78BFA', '#34D399'];
+
+    function parseCsvRowsRfc4180(rawText) {
+      const clean = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const rows = [];
+      let row = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < clean.length; i++) {
+        const ch = clean[i];
+        if (ch === '"') {
+          if (inQuotes && clean[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === ',' && !inQuotes) {
+          row.push(cur.trim());
+          cur = '';
+        } else if (ch === '\n' && !inQuotes) {
+          row.push(cur.trim());
+          if (row.some((c) => c !== '')) rows.push(row);
+          row = [];
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      row.push(cur.trim());
+      if (row.some((c) => c !== '')) rows.push(row);
+      return rows;
+    }
+
+    function extractNumericValue(cell) {
+      const s = String(cell ?? '').trim();
+      if (!s) return null;
+      const ratio = s.match(/^(-?[\d,.]+)\s*\/\s*(-?[\d,.]+)$/);
+      if (ratio) {
+        const num = Number(ratio[1].replace(/,/g, ''));
+        return Number.isFinite(num) ? num : null;
+      }
+      const cleaned = s.replace(/[$,%₹€£\s]/g, '').replace(/(units|u|kg|pcs)$/i, '');
+      if (!cleaned || !/^-?\d+(?:\.\d+)?$/.test(cleaned)) return null;
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function buildCsvVisualAnalytics(csvText, filename = 'uploaded_dataset.csv') {
+      const matrix = parseCsvRowsRfc4180(csvText);
+      if (matrix.length < 2) {
+        throw new Error('CSV file must include a header row and at least 1 data row.');
+      }
+      const headers = matrix[0].map((h, i) => h || `Column_${i + 1}`);
+      const dataRows = matrix.slice(1).filter((r) => r.some((c) => String(c || '').trim() !== ''));
+      if (!dataRows.length) {
+        throw new Error('CSV contains no non-empty data rows.');
+      }
+
+      const records = dataRows.map((cells, idx) => {
+        const obj = { __rowIndex: idx + 1 };
+        headers.forEach((h, i) => { obj[h] = (cells[i] ?? '').trim(); });
+        return obj;
+      });
+
+      // Score each column for numeric density vs categorical usefulness
+      const numericCols = [];
+      const stringCols = [];
+      headers.forEach((h) => {
+        let numCount = 0;
+        const distinct = new Set();
+        records.forEach((r) => {
+          const val = extractNumericValue(r[h]);
+          if (val !== null) numCount++;
+          if (r[h]) distinct.add(r[h]);
+        });
+        if (numCount >= Math.max(1, Math.ceil(records.length * 0.4)) && !/^(timestamp|date|time|deadline|id)$/i.test(h)) {
+          numericCols.push({ name: h, numCount, distinctCount: distinct.size });
+        } else if (!/^(timestamp|date|time|deadline)$/i.test(h)) {
+          stringCols.push({ name: h, distinctCount: distinct.size });
+        }
+      });
+
+      // Detect primary numeric metric column (prefer Demand/Quantity/Output/Sales/Value)
+      numericCols.sort((a, b) => {
+        const weight = (name) => (/demand|forecast|qty|quantity|units|sales|volume/i.test(name) ? 3 : /output|plan|amount|value|total|stock|temp/i.test(name) ? 2 : 1);
+        return weight(b.name) - weight(a.name) || b.numCount - a.numCount;
+      });
+      const metricColumn = numericCols[0]?.name || null;
+
+      // Detect bar category column & pie distribution column
+      stringCols.sort((a, b) => {
+        const weight = (name) => (/category|product|item|machine|sector|department|region|order|status/i.test(name) ? 3 : 1);
+        return weight(b.name) - weight(a.name) || b.distinctCount - a.distinctCount;
+      });
+      const categoryColumn = stringCols[0]?.name || headers[0];
+      const pieCandidate = stringCols.find((c) => /category|status|department|sector|type|region|risk|priority/i.test(c.name) && c.distinctCount >= 2 && c.distinctCount <= 12)
+        || stringCols.find((c) => c.name !== categoryColumn && c.distinctCount >= 2 && c.distinctCount <= 12)
+        || stringCols[0];
+      const pieColumn = pieCandidate?.name || categoryColumn;
+
+      // Aggregate Bar Chart groups
+      const barMap = new Map();
+      const seriesValues = [];
+      records.forEach((r, idx) => {
+        const cat = r[categoryColumn] || `Item ${idx + 1}`;
+        const v = metricColumn ? extractNumericValue(r[metricColumn]) : 1;
+        const safeV = v !== null ? v : 0;
+        if (v !== null) seriesValues.push(v);
+        barMap.set(cat, (barMap.get(cat) || 0) + safeV);
+      });
+      const barData = [...barMap.entries()]
+        .map(([label, value]) => ({ label, value: Math.round(value * 100) / 100 }))
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 10);
+
+      // Aggregate Pie Chart distribution
+      const pieMap = new Map();
+      records.forEach((r, idx) => {
+        const key = r[pieColumn] || `Group ${idx + 1}`;
+        const v = metricColumn ? Math.max(0, extractNumericValue(r[metricColumn]) ?? 1) : 1;
+        pieMap.set(key, (pieMap.get(key) || 0) + v);
+      });
+      const pieEntries = [...pieMap.entries()].sort((a, b) => b[1] - a[1]);
+      const topSlices = pieEntries.slice(0, 6);
+      if (pieEntries.length > 6) {
+        const otherSum = pieEntries.slice(6).reduce((s, x) => s + x[1], 0);
+        topSlices.push(['Other', otherSum]);
+      }
+      const pieTotal = topSlices.reduce((s, x) => s + x[1], 0) || 1;
+      const pieData = topSlices.map(([label, value], i) => ({
+        label,
+        value: Math.round(value * 100) / 100,
+        pct: Math.round((value / pieTotal) * 1000) / 10,
+        color: CHART_PALETTE[i % CHART_PALETTE.length],
+      }));
+
+      // Today's & Tomorrow's Demand Prediction (Moving Average + Linear Regression Trend)
+      const vals = seriesValues.length ? seriesValues : [1];
+      const n = vals.length;
+      const totalMetricSum = Math.round(vals.reduce((s, x) => s + x, 0) * 10) / 10;
+      const baselineAvg = Math.round((totalMetricSum / n) * 10) / 10;
+      const windowSize = Math.min(5, n);
+      const recentAvg = vals.slice(-windowSize).reduce((s, x) => s + x, 0) / windowSize;
+
+      let slope = 0;
+      if (n >= 2) {
+        const meanX = (n - 1) / 2;
+        const meanY = totalMetricSum / n;
+        let num = 0, den = 0;
+        for (let i = 0; i < n; i++) {
+          num += (i - meanX) * (vals[i] - meanY);
+          den += (i - meanX) * (i - meanX);
+        }
+        slope = den > 0 ? num / den : 0;
+      }
+
+      const blendedToday = Math.max(0, Math.round((recentAvg + slope * 0.65) * 10) / 10);
+      const blendedTomorrow = Math.max(0, Math.round((blendedToday + (slope !== 0 ? slope : recentAvg * 0.06)) * 10) / 10);
+      const todayDeltaPct = baselineAvg > 0 ? Math.round(((blendedToday - baselineAvg) / baselineAvg) * 1000) / 10 : 0;
+      const tomorrowDeltaPct = blendedToday > 0 ? Math.round(((blendedTomorrow - blendedToday) / blendedToday) * 1000) / 10 : 0;
+
+      return {
+        filename,
+        totalRows: records.length,
+        headers,
+        metricColumn: metricColumn || 'Row Count',
+        categoryColumn,
+        pieColumn,
+        barData,
+        pieData,
+        forecast: {
+          baselineAvg,
+          totalMetricSum,
+          todayPredicted: blendedToday,
+          tomorrowPredicted: blendedTomorrow,
+          todayDeltaPct,
+          tomorrowDeltaPct,
+          trendDirection: blendedTomorrow >= blendedToday ? 'upward' : 'softening',
+        },
+      };
+    }
+
+    function renderCsvAnalyticsCharts() {
+      if (!csvAnalyticsState) return;
+      drawCsvBarChart('pred-bar-chart', csvAnalyticsState.barData);
+      drawCsvPieChart('pred-pie-chart', csvAnalyticsState.pieData);
+      drawCsvComparisonChart('pred-trend-chart', csvAnalyticsState.forecast);
+    }
+
+    function drawCsvBarChart(id, items) {
+      const c = document.getElementById(id); if (!c || !items?.length) return;
+      const w = c.clientWidth || 320, h = c.clientHeight || 208;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      c.width = Math.floor(w * dpr); c.height = Math.floor(h * dpr);
+      const ctx = c.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const pad = { t: 18, r: 10, b: 34, l: 10 };
+      const cw = w - pad.l - pad.r, ch = h - pad.t - pad.b;
+      const maxV = Math.max(1, ...items.map((x) => x.value));
+      const bw = Math.max(12, Math.min(36, (cw / items.length) * 0.62));
+      const gap = (cw - bw * items.length) / Math.max(1, items.length + 1);
+
+      items.forEach((item, i) => {
+        const x = pad.l + gap + i * (bw + gap);
+        const bh = Math.max(4, (item.value / maxV) * ch);
+        const y = pad.t + ch - bh;
+        ctx.fillStyle = CHART_PALETTE[i % CHART_PALETTE.length];
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(x, y, bw, bh, [4, 4, 0, 0]) : ctx.rect(x, y, bw, bh);
+        ctx.fill();
+
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(Math.round(item.value)), x + bw / 2, y - 5);
+
+        const lbl = String(item.label).slice(0, 8);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillText(lbl, x + bw / 2, h - 14);
+      });
+    }
+
+    function drawCsvPieChart(id, slices) {
+      const c = document.getElementById(id); if (!c || !slices?.length) return;
+      const w = c.clientWidth || 180, h = c.clientHeight || 192;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      c.width = Math.floor(w * dpr); c.height = Math.floor(h * dpr);
+      const ctx = c.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w / 2, cy = h / 2;
+      const radius = Math.max(36, Math.min(w, h) / 2 - 12);
+      const total = slices.reduce((s, x) => s + x.value, 0) || 1;
+      let startAng = -Math.PI / 2;
+
+      slices.forEach((s) => {
+        const angle = (s.value / total) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, radius, startAng, startAng + angle);
+        ctx.closePath();
+        ctx.fillStyle = s.color;
+        ctx.fill();
+        ctx.strokeStyle = '#060A18';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        startAng += angle;
+      });
+
+      // Donut center cutout for dark obsidian glass aesthetic
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius * 0.48, 0, Math.PI * 2);
+      ctx.fillStyle = '#060A18';
+      ctx.fill();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${slices.length} GRPS`, cx, cy);
+    }
+
+    function drawCsvComparisonChart(id, forecast) {
+      const bars = [
+        { label: 'CSV Avg', value: forecast.baselineAvg, color: '#F59E0B' },
+        { label: 'Today', value: forecast.todayPredicted, color: '#38BDF8' },
+        { label: 'Tomorrow', value: forecast.tomorrowPredicted, color: '#10B981' },
+      ];
+      const c = document.getElementById(id); if (!c) return;
+      const w = c.clientWidth || 320, h = c.clientHeight || 208;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      c.width = Math.floor(w * dpr); c.height = Math.floor(h * dpr);
+      const ctx = c.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const pad = { t: 22, r: 16, b: 34, l: 16 };
+      const cw = w - pad.l - pad.r, ch = h - pad.t - pad.b;
+      const maxV = Math.max(1, ...bars.map((b) => b.value)) * 1.15;
+      const bw = Math.min(54, cw / 5);
+      const gap = (cw - bw * bars.length) / (bars.length + 1);
+
+      const pts = [];
+      bars.forEach((b, i) => {
+        const x = pad.l + gap + i * (bw + gap);
+        const bh = Math.max(6, (b.value / maxV) * ch);
+        const y = pad.t + ch - bh;
+        ctx.fillStyle = b.color;
+        ctx.fillRect(x, y, bw, bh);
+        pts.push({ x: x + bw / 2, y });
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(b.value), x + bw / 2, y - 7);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.fillText(b.label, x + bw / 2, h - 14);
+      });
+
+      // Overlay trend line across Avg -> Today -> Tomorrow
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      pts.forEach((p, idx) => { if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     async function handlePredCsvPick(e) {
       const f = e.target.files[0];
       if (!f) return;
-      csvRawBuffer = await f.text();
-      const ta = document.getElementById('pred-csv-text');
-      if (ta) ta.value = csvRawBuffer;
-      await runCsvPredictionAnalysis(true, f.name);
+      try {
+        csvRawBuffer = await f.text();
+        const ta = document.getElementById('pred-csv-text');
+        if (ta) ta.value = csvRawBuffer;
+        csvAnalyticsState = buildCsvVisualAnalytics(csvRawBuffer, f.name);
+        await renderActiveModule();
+        await runCsvPredictionAnalysis(true, f.name);
+      } catch (err) {
+        showToast(err.message || 'Unable to parse CSV file.', true);
+      }
     }
     async function runCsvPredictionAnalysis(commitDataset = true, filename = 'manager_uploaded.csv') {
       try {
         const ta = document.getElementById('pred-csv-text');
         const txt = ta ? ta.value : csvRawBuffer;
         csvRawBuffer = txt;
+        if (txt && txt.trim()) {
+          csvAnalyticsState = buildCsvVisualAnalytics(txt, filename);
+        }
         const res = await api('/api/predictions/analyze-csv', {
           method: 'POST',
           body: JSON.stringify({ csvText: txt, filename, commitDataset: Boolean(txt.trim() && commitDataset) }),
         });
         await refreshState();
-        showToast(`Predictions generated: Future Demand ${res.report.futureDemandUnits}u, Supply +${res.report.totalSupplyIncreaseNeeded}u.`);
+        showToast(csvAnalyticsState
+          ? `CSV loaded (${csvAnalyticsState.totalRows} rows): Today ${csvAnalyticsState.forecast.todayPredicted} • Tomorrow ${csvAnalyticsState.forecast.tomorrowPredicted}`
+          : `Predictions generated: Future Demand ${res.report.futureDemandUnits}u, Supply +${res.report.totalSupplyIncreaseNeeded}u.`);
       } catch (e) { showToast(e.message, true); }
     }
     async function loadEdgeAndPredict() {
@@ -1930,8 +2786,91 @@
         csvRawBuffer = r.csvText;
         const ta = document.getElementById('pred-csv-text');
         if (ta) ta.value = csvRawBuffer;
+        csvAnalyticsState = buildCsvVisualAnalytics(csvRawBuffer, 'manufacturing_disruption_edge_cases.csv');
         await runCsvPredictionAnalysis(true, 'manufacturing_disruption_edge_cases.csv');
       } catch (e) { showToast(e.message, true); }
+    }
+
+    // =========================================================================
+    // 5. CORNER REAL-TIME COMPANY STOCK & DEMAND WIDGET
+    // =========================================================================
+    function renderStockWidgetDom() {
+      const s = stockWidgetState;
+      const widget = document.getElementById('stock-demand-widget');
+      if (!widget) return;
+      widget.classList.remove('hidden');
+      const curSym = s.currency === 'USD' ? '$' : '\u20B9';
+      const isUp = s.changePct >= 0;
+
+      const feedLbl = document.getElementById('stock-widget-feed-label');
+      const nameEl = document.getElementById('stock-company-name');
+      const symEl = document.getElementById('stock-company-symbol');
+      const priceEl = document.getElementById('stock-price');
+      const badgeEl = document.getElementById('stock-change-badge');
+      const demEl = document.getElementById('stock-demand-rate');
+      const lineEl = document.getElementById('stock-sparkline-line');
+      const bodyEl = document.getElementById('stock-widget-body');
+      const toggleBtn = document.getElementById('stock-widget-toggle');
+
+      if (feedLbl) feedLbl.textContent = s.feedMode;
+      if (nameEl) nameEl.textContent = s.companyName;
+      if (symEl) symEl.textContent = s.symbol;
+      if (priceEl) priceEl.textContent = `${curSym}${Number(s.price).toFixed(2)}`;
+      if (badgeEl) {
+        badgeEl.textContent = `${isUp ? '+' : ''}${Number(s.changePct).toFixed(2)}%`;
+        badgeEl.className = isUp
+          ? 'inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] font-semibold bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
+          : 'inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] font-semibold bg-rose-500/20 text-rose-200 border-rose-400/45';
+      }
+      if (demEl) {
+        const rate = appState?.tataLiveDemand?.currentDemandRateUnitsPerHr ?? s.demandRateUnitsPerHr;
+        const surge = appState?.tataLiveDemand?.surgePct ?? s.demandSurgePct;
+        demEl.textContent = `${rate} u/hr (${surge >= 0 ? '+' : ''}${surge}%)`;
+      }
+      if (lineEl && Array.isArray(s.trendPoints) && s.trendPoints.length >= 2) {
+        const pts = s.trendPoints;
+        const minP = Math.min(...pts), maxP = Math.max(...pts);
+        const span = Math.max(0.01, maxP - minP);
+        const coords = pts.map((v, i) => {
+          const x = Math.round((i / (pts.length - 1)) * 92 + 2);
+          const y = Math.round(24 - ((v - minP) / span) * 18);
+          return `${x},${y}`;
+        }).join(' ');
+        lineEl.setAttribute('points', coords);
+        lineEl.setAttribute('stroke', isUp ? '#34D399' : '#FB7185');
+      }
+      if (bodyEl) bodyEl.style.display = s.collapsed ? 'none' : 'block';
+      if (toggleBtn) toggleBtn.innerHTML = s.collapsed ? '+' : '&minus;';
+    }
+
+    async function refreshStockWidget() {
+      try {
+        const data = await api(`/api/market/stock?symbol=${encodeURIComponent(stockWidgetState.symbol)}`);
+        Object.assign(stockWidgetState, data, { lastServerSyncMs: Date.now() });
+      } catch (_) {
+        stockWidgetState.feedMode = 'Simulated Live Feed';
+        stockWidgetState.isSimulated = true;
+      }
+      renderStockWidgetDom();
+    }
+
+    function tickStockWidget() {
+      if (!appState) return;
+      const drift = (Math.random() - 0.48) * 0.0022;
+      stockWidgetState.price = Math.max(1, Math.round(stockWidgetState.price * (1 + drift) * 100) / 100);
+      stockWidgetState.changePct = Math.round((stockWidgetState.changePct + drift * 100) * 100) / 100;
+      stockWidgetState.trendPoints = [...(stockWidgetState.trendPoints || []).slice(-11), stockWidgetState.price];
+      renderStockWidgetDom();
+    }
+
+    function changeStockTicker(symbol) {
+      stockWidgetState.symbol = symbol;
+      refreshStockWidget();
+    }
+
+    function toggleStockWidgetCollapse() {
+      stockWidgetState.collapsed = !stockWidgetState.collapsed;
+      renderStockWidgetDom();
     }
     async function refreshTataLiveDemand() {
       try {
@@ -2020,7 +2959,12 @@
       applyTheme(savedTheme, true);
       initCustomCursorAndOrbit();
       animateWebGL();
-      refreshState().catch((err) => showToast(err.message, true));
+      refreshState()
+        .then(() => {
+          refreshStockWidget();
+          fetchAmbientWeather(false);
+        })
+        .catch((err) => showToast(err.message, true));
 
       const syncRouteToRole = () => {
         if (!appState?.user?.role) return;
@@ -2033,6 +2977,11 @@
       };
       window.addEventListener('hashchange', syncRouteToRole);
       window.addEventListener('popstate', syncRouteToRole);
+
+      // Live real-time graph updates (2.5s) & corner stock micro-tick (4s)
+      setInterval(() => { tickMachineTempStreams(); }, 2500);
+      setInterval(() => { tickStockWidget(); }, 4000);
+      setInterval(() => { if (appState) refreshStockWidget(); }, 30000);
 
       // Periodic poll every 10s so SLA timeouts & notifications auto-sync — paused whenever user is focused/typing
       setInterval(() => {
