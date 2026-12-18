@@ -302,6 +302,7 @@ class StorageManager {
     this.mode = 'file';
     this.pool = null;
     this.memDb = null;
+    this.onFactoryStateSaved = null;
   }
 
   async init() {
@@ -723,10 +724,15 @@ class StorageManager {
          ON CONFLICT (factory_code) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW()`,
         [factoryCode, JSON.stringify(stateJson)]
       );
-      return;
+    } else {
+      this.memDb.factoryStates[factoryCode] = stateJson;
+      this._saveFileDb();
     }
-    this.memDb.factoryStates[factoryCode] = stateJson;
-    this._saveFileDb();
+    if (typeof this.onFactoryStateSaved === 'function') {
+      try {
+        this.onFactoryStateSaved(factoryCode, stateJson);
+      } catch (_) {}
+    }
   }
 
   async appendAuditLog({ factoryCode, actorId, actorRole, actorLabel, eventType, details }) {

@@ -827,7 +827,7 @@
     }
 
     function badgeClass(status) {
-      if (status === 'Critical' || status === 'Maintenance Hold') return 'bg-rose-500/20 text-rose-200 border-rose-400/45';
+      if (['Critical', 'Maintenance Hold', 'Offline', 'Maintenance Required', 'Offline / Maintenance Required', 'Open'].includes(status)) return 'bg-rose-500/20 text-rose-200 border-rose-400/50';
       if (status === 'High' || status === 'Warning' || status === 'Awaiting Manager') return 'bg-amber-500/20 text-amber-200 border-amber-400/45';
       if (status === 'Medium' || status === 'AI Auto-Managed (Pending Manager Verify)') return 'bg-sky-500/20 text-sky-200 border-sky-400/45';
       if (['Low', 'Nominal', 'Online', 'Completed', 'Resolved', 'Verified by Manager', 'Manager Responded', 'Manager Overridden & Verified'].includes(status)) return 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45';
@@ -840,6 +840,7 @@
       if (res.status === 401) { window.location.href = '/signin'; throw new Error('Unauthorized'); }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (opts.method && opts.method.toUpperCase() !== 'GET') notifyRealtimeTabs();
       return data;
     }
 
@@ -1087,14 +1088,14 @@
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5">
             ${(wo.machineWorkerMap || []).map((m) => `
-              <div onclick="selectedMachineForChart='${esc(m.id)}'; switchModule('telemetry');" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${m.operationalStatus === 'Online' ? 'border-slate-400/20 hover:border-white/35' : 'border-amber-400/50'} p-3 text-xs space-y-1 transition-all">
+              <div onclick="selectedMachineForChart='${esc(m.id)}'; switchModule('telemetry');" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${m.operationalStatus === 'Online' ? 'border-slate-400/20 hover:border-white/35' : /offline|maintenance/i.test(m.operationalStatus) ? 'border-rose-500/70 bg-rose-950/25' : 'border-amber-400/50'} p-3 text-xs space-y-1 transition-all">
                 <div class="flex items-center justify-between font-mono">
                   <span class="accent-text font-bold">#${m.machineNumber} (${esc(m.id)})</span>
                   <span class="px-1.5 py-0.5 rounded bg-white/10 text-white text-[10px] font-semibold">${m.assignedWorkerCount} workers</span>
                 </div>
                 <div class="font-semibold text-white truncate" title="${esc(m.name)}">${esc(m.name)}</div>
                 <div class="font-mono text-[10px] text-emerald-300 truncate">${esc((m.assignedMembers || []).join(', ') || 'Needs Crew')}</div>
-                <div class="flex justify-between font-mono text-[10px] text-[#CBD5E1]"><span>${m.workloadUnits}/${m.capacityUnits}u</span><span>${esc(m.operationalStatus)}</span></div>
+                <div class="flex justify-between font-mono text-[10px] text-[#CBD5E1]"><span>${m.workloadUnits}/${m.capacityUnits}u</span><span class="${m.operationalStatus === 'Online' ? 'text-emerald-300' : /offline|maintenance/i.test(m.operationalStatus) ? 'text-rose-300 font-semibold' : 'text-amber-300'} truncate max-w-[110px]">${esc(m.operationalStatus)}</span></div>
               </div>
             `).join('')}
           </div>
@@ -1169,6 +1170,21 @@
                   }).join('')
                 : `<div class="rounded-xl bg-[#040712]/60 border border-white/10 p-4 text-xs text-[#CBD5E1]">No worker-reported machine incidents yet. Switch to <strong>07 WORKER PORTAL</strong> (or sign in as a Worker) to report a machine issue and watch the SLA countdown + AI autonomous rebalancing.</div>`
             }
+            ${
+              (appState.escalations || []).filter((e) => e.status !== 'Resolved').length
+                ? `<div class="pt-3 border-t border-white/10 space-y-2">
+                    <div class="font-mono text-[10px] uppercase text-rose-300 font-semibold">ACTIVE ESCALATIONS (${(appState.escalations || []).filter((e) => e.status !== 'Resolved').length})</div>
+                    ${(appState.escalations || []).filter((e) => e.status !== 'Resolved').slice(0, 4).map((e) => `
+                      <div class="rounded-xl bg-rose-950/25 border border-rose-400/40 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div class="font-mono text-[10px] text-rose-300 font-semibold">${esc(e.escalationId)}${e.machineId ? ` • ${esc(e.machineId)}` : ''} • ${esc(e.severity)}</div>
+                          <div class="text-white font-medium">${esc(e.description)}</div>
+                        </div>
+                        <button onclick="switchModule('escalations')" class="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-400/45 font-mono text-[10px] text-rose-200">MANAGE ESCALATION</button>
+                      </div>`).join('')}
+                  </div>`
+                : ''
+            }
           </div>
 
           <!-- Right: Tata Live Demand API + Demand Adjuster & Manager Notifications Feed -->
@@ -1237,6 +1253,7 @@
             <div class="flex flex-wrap gap-1.5">
               <button type="button" onclick="fillSupervisorChat('1 new machine added in ${esc(appState.user.sector || 'Sector A')}')" class="px-2.5 py-1 rounded-lg accent-soft-bg border accent-border font-mono text-[10px] text-white">+ 1 New Machine</button>
               <button type="button" onclick="fillSupervisorChat('Demand increased in 10% tomorrow')" class="px-2.5 py-1 rounded-lg accent-soft-bg border accent-border font-mono text-[10px] text-white">Demand +10% Tomorrow</button>
+              <button type="button" onclick="fillSupervisorChat('Machine 16 is not working')" class="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-400/45 font-mono text-[10px] text-rose-200">Report M-16 Down</button>
             </div>
           </div>
 
@@ -1256,6 +1273,7 @@
                           <div class="font-mono text-[9px] text-emerald-300 uppercase">FactoryGuard AI (${esc(item.analysis?.provider || 'AI Coordinator')})</div>
                           <div class="text-[#F8FAFC] font-medium">${esc(item.analysis?.aiActionSummary || '')}</div>
                           <div class="font-mono text-[10px] text-[#CBD5E1]">
+                            ${(item.failedMachines || []).length ? `Offline: <strong class="text-rose-300">${item.failedMachines.map((m) => `#${m.machineNumber} (${m.id})`).join(', ')}</strong> • ` : ''}
                             ${(item.addedMachines || []).length ? `Machines: <strong class="accent-text">${item.addedMachines.map((m) => `#${m.machineNumber} (${m.id})`).join(', ')}</strong> • ` : ''}
                             ${(item.updatedAssignments || []).length ? `Assigned: <strong class="text-emerald-300">${item.updatedAssignments.map((a) => `${a.employeeId}->${a.machineId}`).join(', ')}</strong> • ` : ''}
                             ${item.demandDeltaPct ? `Demand: <strong class="text-amber-300">+${item.demandDeltaPct}%</strong> • ` : item.demandDeltaUnits ? `Demand: <strong class="text-amber-300">+${item.demandDeltaUnits}u</strong> • ` : ''}
@@ -1683,6 +1701,8 @@
       const machines = [...(wv.machines || [])].sort((a, b) => (a.machineNumber || 999) - (b.machineNumber || 999));
       const nextNum = wv.nextMachineNumber || (machines.length + 1);
       const tQueries = wv.technicianQueries || [];
+      const offlineMachines = machines.filter((m) => m.operationalStatus !== 'Online');
+      const assignedMachineStatus = machines.find((m) => m.id === p.assignedMachineId)?.operationalStatus || 'Online';
 
       return `
         <div class="space-y-5">
@@ -1690,7 +1710,8 @@
             <div>
               <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">TECHNICIAN &amp; WORKER OPERATIONS PORTAL</div>
               <h1 class="font-display text-2xl font-medium text-white mt-0.5">${esc(p.fullName)} (${esc(p.employeeId)})</h1>
-              <div class="text-xs text-[#CBD5E1] mt-1">Assigned Machine: <strong class="accent-text font-mono">${esc(p.assignedMachineId || 'M-201')}</strong> • Site: <strong class="text-white">${esc(p.site)}</strong> • Sector: <strong class="text-white">${esc(p.sector)}</strong> • Skill: <strong class="text-white">${esc(p.skill)}</strong> • Shift: <strong class="${p.shift === (wv.activeShift || 'Day') ? 'text-emerald-300' : 'text-amber-300'}">${esc(p.shift)}</strong></div>
+              <div class="text-xs text-[#CBD5E1] mt-1">Assigned Machine: <strong class="accent-text font-mono">${esc(p.assignedMachineId || 'M-201')}</strong> <span class="px-1.5 py-0.5 rounded-full border font-mono text-[9px] ${badgeClass(assignedMachineStatus)}">${esc(assignedMachineStatus)}</span> • Site: <strong class="text-white">${esc(p.site)}</strong> • Sector: <strong class="text-white">${esc(p.sector)}</strong> • Skill: <strong class="text-white">${esc(p.skill)}</strong> • Shift: <strong class="${p.shift === (wv.activeShift || 'Day') ? 'text-emerald-300' : 'text-amber-300'}">${esc(p.shift)}</strong></div>
+              ${offlineMachines.length ? `<div class="mt-2 font-mono text-[11px] text-rose-300">LIVE FLEET ALERTS: ${offlineMachines.map((m) => `#${m.machineNumber} (${esc(m.id)}: ${esc(m.operationalStatus)})`).join(' • ')}</div>` : ''}
             </div>
             <div class="flex flex-wrap gap-2">
               <button onclick="updateAttendance('${esc(p.employeeId)}', 'Present', 'Available')" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-semibold text-emerald-200">Check In / Available</button>
@@ -2899,8 +2920,12 @@
         chatbotSending = false;
         await refreshState();
         const added = (res.queryRecord.addedMachines || []).map((m) => `#${m.machineNumber} (${m.id})`).join(', ');
+        const failed = (res.queryRecord.failedMachines || []).map((m) => `#${m.machineNumber} (${m.id})`).join(', ');
         const offN = (res.queryRecord.offShiftWorkersNotified || []).length;
-        showToast(`AI Auto-Updated${added ? ` Machine ${added}` : ''}${res.queryRecord.demandDeltaUnits ? ` • Demand +${res.queryRecord.demandDeltaUnits}u` : ''} • Notified ${offN} off-shift worker(s) & Manager.`);
+        notifyRealtimeTabs();
+        showToast(failed
+          ? `CRITICAL: ${failed} marked Offline / Maintenance Required & escalated to Manager.`
+          : `AI Auto-Updated${added ? ` Machine ${added}` : ''}${res.queryRecord.demandDeltaUnits ? ` • Demand +${res.queryRecord.demandDeltaUnits}u` : ''} • Notified ${offN} off-shift worker(s) & Manager.`);
       } catch (err) {
         chatbotSending = false;
         const btn = document.getElementById('tech-query-submit');
@@ -2926,10 +2951,14 @@
         supChatDraft = '';
         chatbotSending = false;
         await refreshState();
+        notifyRealtimeTabs();
         const thread = document.getElementById('sup-chat-thread');
         if (thread) thread.scrollTop = thread.scrollHeight;
         const added = (res.queryRecord.addedMachines || []).map((m) => `#${m.machineNumber} (${m.id})`).join(', ');
-        showToast(`Supervisor AI Bot Updated Manager Dashboard${added ? ` (${added})` : ''}${res.queryRecord.demandDeltaPct ? ` (+${res.queryRecord.demandDeltaPct}% Demand)` : ''}`);
+        const failed = (res.queryRecord.failedMachines || []).map((m) => `#${m.machineNumber} (${m.id})`).join(', ');
+        showToast(failed
+          ? `Alert Synchronized: ${failed} marked Offline / Maintenance Required across all dashboards.`
+          : `Supervisor AI Bot Updated Manager Dashboard${added ? ` (${added})` : ''}${res.queryRecord.demandDeltaPct ? ` (+${res.queryRecord.demandDeltaPct}% Demand)` : ''}`);
       } catch (err) {
         chatbotSending = false;
         const btn = document.getElementById('sup-chat-send');
@@ -2939,6 +2968,37 @@
     }
     async function saveThresholds(e) { e.preventDefault(); try { const r = await api('/api/thresholds', { method: 'PUT', body: JSON.stringify({ tempWarningC: Number(document.getElementById('th-tw').value), tempCriticalC: Number(document.getElementById('th-tc').value), vibWarningMmS: Number(document.getElementById('th-vw').value), vibCriticalMmS: Number(document.getElementById('th-vc').value), defectWarnPct: Number(document.getElementById('th-dw').value), criticalCutoff: Number(document.getElementById('th-cc').value), highCutoff: Number(document.getElementById('th-hc').value) }) }); await refreshState(); showToast(`Saved (${r.changes.length} risk changes).`); } catch (e) { showToast(e.message, true); } }
     async function resetThresholds() { if (!confirm('Restore default thresholds?')) return; try { await api('/api/thresholds/reset', { method: 'POST' }); await refreshState(); showToast('Defaults restored.'); } catch (e) { showToast(e.message, true); } }
+
+    let realtimeBroadcastChannel = null;
+    let realtimeRefreshTimer = null;
+    function notifyRealtimeTabs() {
+      try {
+        if (realtimeBroadcastChannel) realtimeBroadcastChannel.postMessage({ type: 'state_updated', at: Date.now() });
+      } catch (_) {}
+    }
+    function scheduleRealtimeRefresh() {
+      if (realtimeRefreshTimer) clearTimeout(realtimeRefreshTimer);
+      realtimeRefreshTimer = setTimeout(() => {
+        const ae = document.activeElement;
+        const isEditing = ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName);
+        if (isEditing || supChatDraft.trim() || techQueryDraft.trim() || chatbotSending) return;
+        refreshState().catch(() => {});
+      }, 150);
+    }
+    function initRealtimeSync() {
+      try {
+        if ('BroadcastChannel' in window) {
+          realtimeBroadcastChannel = new BroadcastChannel('factoryguard_sync');
+          realtimeBroadcastChannel.onmessage = () => scheduleRealtimeRefresh();
+        }
+      } catch (_) {}
+      try {
+        if ('EventSource' in window) {
+          const es = new EventSource('/api/events');
+          es.addEventListener('state_updated', () => scheduleRealtimeRefresh());
+        }
+      } catch (_) {}
+    }
 
     // Boot WebGL, Background Video Loop, Theme Adapter, Cursor & Live State
     window.onload = function () {
@@ -2961,6 +3021,7 @@
       animateWebGL();
       refreshState()
         .then(() => {
+          initRealtimeSync();
           refreshStockWidget();
           fetchAmbientWeather(false);
         })
@@ -2983,13 +3044,13 @@
       setInterval(() => { tickStockWidget(); }, 4000);
       setInterval(() => { if (appState) refreshStockWidget(); }, 30000);
 
-      // Periodic poll every 10s so SLA timeouts & notifications auto-sync — paused whenever user is focused/typing
+      // Periodic sync fallback every 3.5s for cross-role / serverless consistency
       setInterval(() => {
         const ae = document.activeElement;
         const isEditing = ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName);
         if (isEditing || supChatDraft.trim() || techQueryDraft.trim() || chatbotSending) return;
         refreshState().catch(() => {});
-      }, 10000);
+      }, 3500);
     };
   </script>
 </body>

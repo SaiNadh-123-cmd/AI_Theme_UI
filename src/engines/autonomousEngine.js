@@ -284,6 +284,114 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
   const activeShift = state.activeShift || 'Day';
   const addedMachines = [];
   const updatedAssignments = [];
+  const failedMachines = [];
+  const restoredMachines = [];
+  const createdIncidents = [];
+  const createdEscalations = [];
+
+  function findMachineByRef(ref) {
+    const clean = String(ref || '').trim().toUpperCase();
+    const numMatch = clean.match(/(\d+)/);
+    const num = numMatch ? Number(numMatch[1]) : NaN;
+    return (state.machines || []).find(
+      (m) =>
+        m.id.toUpperCase() === clean ||
+        (Number.isFinite(num) && (Number(m.machineNumber) === num || m.id.toUpperCase() === `M-${num}`))
+    );
+  }
+
+  // Handle machine breakdown / "Machine 16 is not working" immediately across all views & escalations
+  if (!Array.isArray(state.machineIncidents)) state.machineIncidents = [];
+  if (!Array.isArray(state.escalations)) state.escalations = [];
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  if (!Array.isArray(state.notifications)) state.notifications = [];
+
+  for (const ref of analysis.failedMachines || []) {
+    const m = findMachineByRef(ref);
+    if (!m) continue;
+    m.operationalStatus = 'Offline / Maintenance Required';
+    m.lastIssue = query;
+    m.updatedAt = now;
+    failedMachines.push({ machineNumber: m.machineNumber, id: m.id, name: m.name, status: m.operationalStatus });
+
+    const incId = `INC-${Date.now().toString().slice(-5)}-${m.machineNumber || m.id}`;
+    const inc = {
+      incidentId: incId,
+      factoryCode: state.factoryCode,
+      machineId: m.id,
+      machineNumber: m.machineNumber,
+      sector: m.sector,
+      orderId: m.assignedOrderId || 'ORD-4082',
+      reportedBy: employeeId || submittedBy,
+      reporterName: submittedBy,
+      reporterRole: senderRole,
+      problemType: 'Machine Offline / Breakdown',
+      severity: 'Critical',
+      description: query,
+      reportedAt: now,
+      slaDeadlineAt: new Date(Date.now() + 45000).toISOString(),
+      responseWindowSeconds: 45,
+      status: 'Awaiting Manager',
+      aiDecision: null,
+      managerResponse: null,
+    };
+    state.machineIncidents.unshift(inc);
+    createdIncidents.push(inc);
+
+    const escId = `ESC-${Date.now().toString().slice(-5)}-${m.machineNumber || m.id}`;
+    const escTicket = {
+      escalationId: escId,
+      riskId: `RSK-MCH-${m.id}`,
+      machineId: m.id,
+      orderId: m.assignedOrderId || 'ORD-4082',
+      site: m.sector || 'Plant Floor',
+      severity: 'Critical',
+      description: `${m.id} (#${m.machineNumber} ${m.name}): ${query}`,
+      reason: `Reported offline / not working by ${submittedBy} (${senderRole})`,
+      assignedTo: 'Plant Manager',
+      createdAt: now,
+      status: 'Open',
+      notes: [`Logged via ${senderRole} operations feed at ${now}`],
+      resolutionDetails: null,
+      history: [{ status: 'Open', actor: `${submittedBy} (${senderRole})`, at: now, note: query }],
+    };
+    state.escalations.unshift(escTicket);
+    createdEscalations.push(escTicket);
+
+    state.managerNotifications.unshift({
+      id: `MNF-FAIL-${Date.now().toString().slice(-5)}-${m.id}`,
+      type: 'MACHINE_FAILURE_ESCALATION',
+      severity: 'Critical',
+      incidentId: incId,
+      escalationId: escId,
+      machineId: m.id,
+      title: `CRITICAL: #${m.machineNumber} (${m.id}) Offline / Maintenance Required`,
+      message: `${submittedBy} (${senderRole}) reported: "${query}". Status switched to Offline / Maintenance Required and Escalation ${escId} opened.`,
+      verified: false,
+      createdAt: now,
+    });
+
+    (m.assignedMembers || []).forEach((empId) => {
+      state.notifications.unshift({
+        notificationId: `NTF-FAIL-${Date.now().toString().slice(-4)}-${empId}`,
+        factoryCode: state.factoryCode,
+        targetEmployeeIds: [empId],
+        title: `Machine ${m.id} Offline / Maintenance Required`,
+        message: `${submittedBy} logged breakdown on #${m.machineNumber} (${m.id}): "${query}". Manager alerted (${escId}).`,
+        source: 'MACHINE_FAILURE_ALERT',
+        createdAt: now,
+      });
+    });
+  }
+
+  for (const ref of analysis.restoredMachines || []) {
+    const m = findMachineByRef(ref);
+    if (!m) continue;
+    m.operationalStatus = 'Online';
+    m.lastIssue = null;
+    m.updatedAt = now;
+    restoredMachines.push({ machineNumber: m.machineNumber, id: m.id, name: m.name, status: 'Online' });
+  }
 
   for (let i = 0; i < analysis.newMachinesCount; i++) {
     const num = nextMachineNumber + i;
@@ -434,6 +542,9 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
   // Also ensure Manager Notification Stream gets updated automatically
   if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
   const headlineParts = [];
+  if (failedMachines.length) {
+    headlineParts.unshift(`Offline: ${failedMachines.map((m) => `#${m.machineNumber} (${m.id})`).join(', ')}`);
+  }
   if (addedMachines.length) {
     headlineParts.push(`Added ${addedMachines.map((m) => `#${m.machineNumber} (${m.id})`).join(', ')}`);
   }
@@ -469,6 +580,10 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
     submittedAt: now,
     analysis,
     addedMachines: addedMachines.map((m) => ({ machineNumber: m.machineNumber, id: m.id, name: m.name, sector: m.sector })),
+    failedMachines,
+    restoredMachines,
+    createdIncidents: createdIncidents.map((i) => ({ incidentId: i.incidentId, machineId: i.machineId, status: i.status })),
+    createdEscalations: createdEscalations.map((e) => ({ escalationId: e.escalationId, machineId: e.machineId, status: e.status })),
     updatedAssignments,
     demandDeltaUnits: totalDemandAddedUnits,
     demandDeltaPct: analysis.demandIncreasePct || 0,

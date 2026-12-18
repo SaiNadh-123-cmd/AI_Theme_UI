@@ -45,6 +45,35 @@ const SESSION_COOKIE = 'fg_sid';
 const MANAGER_AUTH_CODE = String(process.env.MANAGER_AUTH_CODE || '98857368').trim();
 const store = new StorageManager();
 
+// =========================================================================
+// REAL-TIME STATE BROADCAST ENGINE (SSE per factory across all user roles)
+// =========================================================================
+const sseClientsByFactory = new Map();
+
+function broadcastFactoryUpdate(factoryCode, eventType = 'state_updated', state = null) {
+  const clients = sseClientsByFactory.get(factoryCode);
+  if (!clients || clients.size === 0) return;
+  const payload = JSON.stringify({
+    eventType,
+    factoryCode,
+    updatedAt: new Date().toISOString(),
+    machinesTotal: state ? (state.machines || []).length : undefined,
+    offlineCount: state ? (state.machines || []).filter((m) => m.operationalStatus !== 'Online').length : undefined,
+    openEscalationsCount: state ? (state.escalations || []).filter((e) => e.status !== 'Resolved').length : undefined,
+  });
+  for (const res of clients) {
+    try {
+      res.write(`event: state_updated\ndata: ${payload}\n\n`);
+    } catch (_) {
+      clients.delete(res);
+    }
+  }
+}
+
+store.onFactoryStateSaved = (factoryCode, stateJson) => {
+  broadcastFactoryUpdate(factoryCode, 'state_updated', stateJson);
+};
+
 let initPromise = null;
 async function ensureInitialized() {
   if (store.pool || store.memDb) return;
@@ -494,6 +523,40 @@ app.post('/api/auth/signout', async (req, res) => {
 });
 
 // =========================================================================
+// REAL-TIME SSE STREAM (Instant cross-role updates)
+// =========================================================================
+app.get('/api/events', requireAuth, (req, res) => {
+  const factoryCode = req.user.factory_code;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  if (!sseClientsByFactory.has(factoryCode)) {
+    sseClientsByFactory.set(factoryCode, new Set());
+  }
+  const set = sseClientsByFactory.get(factoryCode);
+  set.add(res);
+
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, factoryCode, role: req.user.role })}\n\n`);
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch (_) {
+      clearInterval(keepAlive);
+      set.delete(res);
+    }
+  }, 20000);
+  if (typeof keepAlive.unref === 'function') keepAlive.unref();
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    set.delete(res);
+  });
+});
+
+// =========================================================================
 // UNIFIED OPERATIONAL STATE (Role & Factory Isolated)
 // =========================================================================
 app.get('/api/state', requireAuth, async (req, res) => {
@@ -574,6 +637,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
           name: m.name,
           sector: m.sector,
           operationalStatus: m.operationalStatus,
+          lastIssue: m.lastIssue || null,
           workloadUnits: m.workloadUnits,
           capacityUnits: m.capacityUnits,
           assignedMembers: m.assignedMembers,
@@ -1139,11 +1203,30 @@ app.post('/api/escalations', requireAuth, requireRole('manager', 'supervisor'), 
 
   const now = new Date().toISOString();
   const actor = `${req.user.full_name} (${req.user.role})`;
+  let linkedMachine = req.body.machineId
+    ? (state.machines || []).find((m) => m.id.toUpperCase() === String(req.body.machineId).trim().toUpperCase())
+    : null;
+  if (!linkedMachine) {
+    const numMatch = `${description} ${reason}`.match(/\b(?:machine|mach|unit|M-)\s*#?\s*(\d{1,3})\b/i);
+    if (numMatch) {
+      const n = Number(numMatch[1]);
+      linkedMachine = (state.machines || []).find(
+        (m) => Number(m.machineNumber) === n || m.id.toUpperCase() === `M-${n}`
+      );
+    }
+  }
+  if (linkedMachine) {
+    linkedMachine.operationalStatus = 'Offline / Maintenance Required';
+    linkedMachine.lastIssue = description;
+    linkedMachine.updatedAt = now;
+  }
+
   const esc = {
     escalationId: `ESC-${Date.now().toString().slice(-5)}`,
-    riskId: String(req.body.riskId || 'RSK-MCH-M-201'),
-    orderId: String(req.body.orderId || 'ORD-4082'),
-    site: String(req.body.site || 'Site A'),
+    riskId: String(req.body.riskId || (linkedMachine ? `RSK-MCH-${linkedMachine.id}` : 'RSK-MCH-M-201')),
+    machineId: linkedMachine ? linkedMachine.id : null,
+    orderId: String(req.body.orderId || linkedMachine?.assignedOrderId || 'ORD-4082'),
+    site: String(req.body.site || linkedMachine?.sector || 'Site A'),
     severity: String(req.body.severity || 'Critical'),
     description,
     reason,
@@ -1155,6 +1238,19 @@ app.post('/api/escalations', requireAuth, requireRole('manager', 'supervisor'), 
     history: [{ status: 'Open', actor, at: now, note: reason }],
   };
   state.escalations.unshift(esc);
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  state.managerNotifications.unshift({
+    id: `MNF-ESC-${Date.now().toString().slice(-5)}`,
+    type: 'ESCALATION_CREATED',
+    severity: esc.severity,
+    escalationId: esc.escalationId,
+    machineId: esc.machineId,
+    title: `Escalation ${esc.escalationId}${linkedMachine ? ` (${linkedMachine.id} Offline)` : ''}`,
+    message: `${actor} escalated: "${description}" — ${reason}.`,
+    verified: false,
+    createdAt: now,
+  });
+
   await store.saveFactoryState(req.user.factory_code, state);
   await store.appendAuditLog({
     factoryCode: req.user.factory_code,
@@ -1162,7 +1258,7 @@ app.post('/api/escalations', requireAuth, requireRole('manager', 'supervisor'), 
     actorRole: req.user.role,
     actorLabel: actor,
     eventType: 'ESCALATION_CREATED',
-    details: { escalationId: esc.escalationId, severity: esc.severity },
+    details: { escalationId: esc.escalationId, severity: esc.severity, machineId: esc.machineId },
   });
   res.status(201).json({ escalation: esc });
 });
@@ -1189,6 +1285,15 @@ app.patch('/api/escalations/:id', requireAuth, requireRole('manager', 'superviso
   if (req.body.resolutionDetails) esc.resolutionDetails = String(req.body.resolutionDetails).trim();
   esc.status = nextStatus;
   esc.history.push({ status: nextStatus, actor, at: now, note: note || esc.resolutionDetails || `Updated to ${nextStatus}` });
+
+  if (nextStatus === 'Resolved' && esc.machineId) {
+    const linked = (state.machines || []).find((m) => m.id === esc.machineId);
+    if (linked && linked.operationalStatus === 'Offline / Maintenance Required') {
+      linked.operationalStatus = 'Online';
+      linked.lastIssue = null;
+      linked.updatedAt = now;
+    }
+  }
 
   await store.saveFactoryState(req.user.factory_code, state);
   res.json({ escalation: esc });
@@ -1250,16 +1355,23 @@ app.post('/api/incidents/report', requireAuth, async (req, res) => {
   const slaDeadlineAt = new Date(nowMs + slaSeconds * 1000).toISOString();
   const reporterId = req.user.employee_id || req.user.email || req.user.full_name;
 
-  machine.operationalStatus = severity === 'Critical' ? 'Warning' : 'Warning';
+  const isOfflineFailure =
+    severity === 'Critical' ||
+    /(?:not\s+work|down\b|fail|broken|offline|stopped|fault|jam|halt|electrical|maintenance)/i.test(`${problemType} ${description}`);
+  machine.operationalStatus = isOfflineFailure ? 'Offline / Maintenance Required' : 'Warning';
+  machine.lastIssue = description;
+  machine.updatedAt = reportedAt;
 
   const incident = {
     incidentId: `INC-${nowMs.toString().slice(-5)}`,
     factoryCode: req.user.factory_code,
     machineId: machine.id,
+    machineNumber: machine.machineNumber,
     sector: machine.sector,
     orderId: machine.assignedOrderId || null,
     reportedBy: reporterId,
     reporterName: req.user.full_name,
+    reporterRole: req.user.role,
     problemType,
     severity,
     description,
@@ -1273,15 +1385,34 @@ app.post('/api/incidents/report', requireAuth, async (req, res) => {
 
   if (!Array.isArray(state.machineIncidents)) state.machineIncidents = [];
   if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  if (!Array.isArray(state.escalations)) state.escalations = [];
 
   state.machineIncidents.unshift(incident);
+  if (isOfflineFailure) {
+    state.escalations.unshift({
+      escalationId: `ESC-${nowMs.toString().slice(-5)}`,
+      riskId: `RSK-MCH-${machine.id}`,
+      machineId: machine.id,
+      orderId: machine.assignedOrderId || 'ORD-4082',
+      site: machine.sector || 'Site A',
+      severity,
+      description: `${machine.id} (#${machine.machineNumber} ${machine.name}): ${problemType} — ${description}`,
+      reason: `Incident ${incident.incidentId} reported by ${req.user.full_name} (${req.user.role})`,
+      assignedTo: 'Plant Manager',
+      createdAt: reportedAt,
+      status: 'Open',
+      notes: [],
+      resolutionDetails: null,
+      history: [{ status: 'Open', actor: `${req.user.full_name} (${req.user.role})`, at: reportedAt, note: description }],
+    });
+  }
   state.managerNotifications.unshift({
     id: `MNF-${nowMs.toString().slice(-5)}`,
     type: 'WORKER_MACHINE_REPORT',
     severity,
     incidentId: incident.incidentId,
     machineId: machine.id,
-    title: `Technician Alert on ${machine.id}: ${problemType} (${severity})`,
+    title: `${machine.id} (${machine.operationalStatus}): ${problemType} (${severity})`,
     message: `${req.user.full_name} (${reporterId}) reported: "${description}". Respond before SLA expires (${slaSeconds}s) or FactoryGuard AI will auto-manage workload & assignments.`,
     verified: false,
     createdAt: reportedAt,

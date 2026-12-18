@@ -529,3 +529,85 @@ test('9. Team Roster New Joiners, Secure TEMP_API Weather (Guntur Fallback + Geo
   assert.equal(genPred.status, 200);
   assert.equal(genPred.body.isCustomCsvSchema, true);
 });
+
+test('10. Global Real-Time Sync (SSE /api/events), Chatbot "Machine 16 is not working" -> Offline Status & Escalation Persistence', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const supIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', identifier: 'sup.floor@tcs-plant.in', password: 'suppassword' }),
+  });
+  assert.equal(supIn.status, 200);
+  const supCookie = supIn.headers.get('set-cookie').split(';')[0];
+
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-501', password: 'workerpass' }),
+  });
+  assert.equal(wIn.status, 200);
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  // Open SSE connection as Manager before Supervisor sends breakdown message
+  const sseAbort = new AbortController();
+  const sseResp = await fetch(`${baseUrl}/api/events`, {
+    headers: { Cookie: mgrCookie },
+    signal: sseAbort.signal,
+  });
+  assert.equal(sseResp.status, 200);
+  const reader = sseResp.body.getReader();
+  const dec = new TextDecoder();
+
+  let sseBuffer = '';
+  const readUntilMatch = async (needle) => {
+    const start = Date.now();
+    while (!sseBuffer.includes(needle) && Date.now() - start < 4000) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuffer += dec.decode(value, { stream: true });
+    }
+    return sseBuffer.includes(needle);
+  };
+
+  assert.ok(await readUntilMatch('event: connected'), 'Expected SSE connected handshake');
+
+  // Supervisor reports "Machine 16 is not working" via Chatbot
+  const chatFail = await httpJson('/api/supervisor/chat', {
+    method: 'POST',
+    headers: { Cookie: supCookie },
+    body: JSON.stringify({ message: 'Machine 16 is not working' }),
+  });
+  assert.equal(chatFail.status, 201);
+  assert.ok(chatFail.body.queryRecord.failedMachines.some((m) => m.id === 'M-16'));
+  assert.ok(chatFail.body.queryRecord.createdEscalations.length >= 1);
+
+  // Verify Manager SSE stream received instant state_updated broadcast
+  assert.ok(await readUntilMatch('event: state_updated'), 'Expected instant SSE state_updated push');
+  sseAbort.abort();
+
+  // Verify synchronized state across Manager AND Worker views without logout/login
+  const mgrState = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  const m16Mgr = mgrState.body.machines.find((m) => m.id === 'M-16');
+  assert.equal(m16Mgr.operationalStatus, 'Offline / Maintenance Required');
+  assert.ok(mgrState.body.escalations.some((e) => e.machineId === 'M-16' && e.status === 'Open'));
+  assert.ok(mgrState.body.machineIncidents.some((i) => i.machineId === 'M-16' && i.status === 'Awaiting Manager'));
+
+  const workerState = await httpJson('/api/state', { headers: { Cookie: workerCookie } });
+  const m16Worker = workerState.body.workerView.machines.find((m) => m.id === 'M-16');
+  assert.equal(m16Worker.operationalStatus, 'Offline / Maintenance Required');
+
+  // Manager resolves escalation -> M-16 restores back Online
+  const escId = mgrState.body.escalations.find((e) => e.machineId === 'M-16' && e.status === 'Open').escalationId;
+  const resolved = await httpJson(`/api/escalations/${escId}`, {
+    method: 'PATCH',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ status: 'Resolved', resolutionDetails: 'Replaced sensor relay and verified rotor balance' }),
+  });
+  assert.equal(resolved.status, 200);
+  const afterResolve = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(afterResolve.body.machines.find((m) => m.id === 'M-16').operationalStatus, 'Online');
+});

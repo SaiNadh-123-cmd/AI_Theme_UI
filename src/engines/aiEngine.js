@@ -216,19 +216,45 @@ async function generateAutonomousDecisionNote(decisionContext) {
   };
 }
 
+function extractMachineStatusEvents(query) {
+  const q = String(query || '').trim();
+  const lower = q.toLowerCase();
+  const refs = new Set();
+  for (const m of q.matchAll(/\b(?:machine|mach|unit)\s*#?\s*(\d{1,3})\b/gi)) {
+    refs.add(String(Number(m[1])));
+  }
+  for (const m of q.matchAll(/\bM-(\d{1,3})\b/gi)) {
+    refs.add(`M-${m[1]}`);
+  }
+  const refList = [...refs];
+
+  const isFailurePhrase = /(?:not\s+work|isn'?t\s+work|down\b|fail(?:ed|ing)?\b|broken|offline|stopped|fault|issue|problem|jam(?:med)?|halt(?:ed)?|maint(?:enance)?|repair|damage|error|crash|overheat|spark|shut\s*down|out\s+of\s+order|malfunction|escalat)/i.test(lower);
+  const isRestorePhrase = /(?:back\s+online|repaired|fixed|resolved|restored|operational\s+again|running\s+again)/i.test(lower) && !/not\s+work/i.test(lower);
+
+  return {
+    failedMachines: isFailurePhrase && !isRestorePhrase ? refList : [],
+    restoredMachines: isRestorePhrase ? refList : [],
+    isFailurePhrase,
+    isRestorePhrase,
+  };
+}
+
 function deterministicParseTechnicianQuery(query, nextMachineNumber, defaultSector = null) {
   const q = String(query || '').trim();
   const lower = q.toLowerCase();
+  const statusEvents = extractMachineStatusEvents(q);
 
   let newMachinesCount = 0;
   const countMatchBefore = lower.match(/(?:add|added|install(?:ed)?|commission(?:ed)?|new|deploy(?:ed)?)\s+(\d+)\s*(?:new\s+)?(?:machine|unit|cnc|press|lathe|welder)/);
   const countMatchInline = lower.match(/\b(\d+)\s+(?:new\s+)?(?:machine|unit|cnc|press|lathe|welder)s?(?:\s+(?:added|installed|commissioned|deployed))?\b/);
-  if (countMatchBefore) {
-    newMachinesCount = Math.min(5, Math.max(1, Number(countMatchBefore[1])));
-  } else if (countMatchInline && /(?:add|added|new|install|commission|deploy|machine)/i.test(lower)) {
-    newMachinesCount = Math.min(5, Math.max(1, Number(countMatchInline[1])));
-  } else if (/(?:new machine|add machine|added machine|machine added|machine\s*#?\s*2[1-9]|commission(?:ed)?\s+(?:a|an)\s+|installed\s+(?:a|an)\s+)/i.test(lower)) {
-    newMachinesCount = 1;
+  if (!statusEvents.isFailurePhrase && !statusEvents.isRestorePhrase) {
+    if (countMatchBefore) {
+      newMachinesCount = Math.min(5, Math.max(1, Number(countMatchBefore[1])));
+    } else if (countMatchInline && /(?:add|added|new|install|commission|deploy)/i.test(lower)) {
+      newMachinesCount = Math.min(5, Math.max(1, Number(countMatchInline[1])));
+    } else if (/(?:new machine|add machine|added machine|machine added|commission(?:ed)?\s+(?:a|an)\s+|installed\s+(?:a|an)\s+)/i.test(lower)) {
+      newMachinesCount = 1;
+    }
   }
 
   let sector = defaultSector || 'Sector A — Fabrication';
@@ -275,11 +301,32 @@ function deterministicParseTechnicianQuery(query, nextMachineNumber, defaultSect
   if (/maint|repair|bearing|spindle/i.test(lower)) requiredSkills.push('Maintenance Tech');
   if (!requiredSkills.length) requiredSkills.push('CNC Operator', 'Fabricator');
 
+  const summaryParts = [];
+  if (statusEvents.failedMachines.length) {
+    summaryParts.push(`Marked Machine(s) ${statusEvents.failedMachines.join(', ')} Offline / Maintenance Required & escalated to Manager`);
+  }
+  if (statusEvents.restoredMachines.length) {
+    summaryParts.push(`Restored Machine(s) ${statusEvents.restoredMachines.join(', ')} back Online`);
+  }
+  if (newMachinesCount > 0) {
+    summaryParts.push(`${newMachinesCount} new machine(s) (#${nextMachineNumber}+)`);
+  }
+  if (demandIncreasePct > 0) {
+    summaryParts.push(`demand +${demandIncreasePct}% across plant orders`);
+  } else if (demandDeltaUnits > 0) {
+    summaryParts.push(`demand +${demandDeltaUnits}u on ${targetOrderId}`);
+  }
+  if (notifyOffShift && !statusEvents.failedMachines.length) {
+    summaryParts.push('reallocated work assignments & notified extra workers');
+  }
+
   return {
     isAiGenerated: false,
     provider: 'Deterministic Operations NLP Fallback',
     newMachinesCount,
     newMachineName: `Adaptive Unit #${nextMachineNumber}`,
+    failedMachines: statusEvents.failedMachines,
+    restoredMachines: statusEvents.restoredMachines,
     sector,
     processType,
     capacityUnits: 100,
@@ -289,24 +336,28 @@ function deterministicParseTechnicianQuery(query, nextMachineNumber, defaultSect
     targetOrderId,
     notifyOffShift,
     requiredSkills,
-    aiActionSummary: `Parsed updates: ${newMachinesCount} new machine(s) (#${nextMachineNumber}+)${demandIncreasePct > 0 ? `, demand +${demandIncreasePct}% across plant orders` : demandDeltaUnits > 0 ? `, demand +${demandDeltaUnits}u on ${targetOrderId}` : ''}${notifyOffShift ? ', reallocated work assignments & notified extra workers' : ''}.`,
+    aiActionSummary: summaryParts.length ? `Parsed updates: ${summaryParts.join(', ')}.` : `Logged operational update: "${q}".`,
     managerBrief: `Operations chat update: ${q}`,
-    workerBrief: `Work assignments, machine roster, and shift schedule updated automatically.`,
+    workerBrief: statusEvents.failedMachines.length
+      ? `Machine ${statusEvents.failedMachines.join(', ')} placed Offline / Maintenance Required; Manager escalated.`
+      : `Work assignments, machine roster, and shift schedule updated automatically.`,
   };
 }
 
 async function analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, senderRole = 'worker', senderSector = null }) {
+  const statusEvents = extractMachineStatusEvents(query);
   const systemPrompt = [
     'You are FactoryGuard AI Operations Coordinator for TCS Inventory (Manager, Supervisor, and Technician automation).',
     `Analyze this ${senderRole} message/command and extract structured factory updates grounded in the provided factory snapshot.`,
     'Rules:',
     `- Next sequential machine number MUST start at ${nextMachineNumber} (if existing fleet is 1-20, new machine is 21, then 22, etc.).`,
-    '- If message mentions adding/commissioning machine(s) (e.g. "1 new machine added"), set newMachinesCount (int >= 1).',
+    '- If message reports a machine breakdown / failure / not working / offline / maintenance (e.g. "Machine 16 is not working"), list affected machine IDs/numbers in failedMachines (e.g. ["16"]) and keep newMachinesCount = 0.',
+    '- If message reports adding/commissioning new machine(s) (e.g. "1 new machine added"), set newMachinesCount (int >= 1).',
     `- If message mentions percentage demand increase (e.g. "demand increased in 10% tomorrow"), set demandIncreasePct (e.g. 10) and demandIncreaseUnits = 0. Otherwise if fixed units are given (e.g. "+85 units"), set demandIncreaseUnits and demandIncreasePct = 0.`,
     '- Set notifyOffShift = true whenever new machines or demand growth require rebalancing work assignments and alerting extra workers.',
     `- If no sector is specified and senderSector="${senderSector || ''}" is provided, prefer that sector.`,
     '- Return ONLY valid JSON with exact keys:',
-    '  newMachinesCount (int 0..5), newMachineName (string), sector (string), processType (CNC-5Axis|Press-Form|Weld-Frame|Assembly-QA), capacityUnits (int), demandIncreaseUnits (int), demandIncreasePct (number), targetOrderId (string), notifyOffShift (boolean), requiredSkills (string[]), aiActionSummary (string), managerBrief (string), workerBrief (string).',
+    '  newMachinesCount (int 0..5), failedMachines (string[]), restoredMachines (string[]), newMachineName (string), sector (string), processType (CNC-5Axis|Press-Form|Weld-Frame|Assembly-QA), capacityUnits (int), demandIncreaseUnits (int), demandIncreasePct (number), targetOrderId (string), notifyOffShift (boolean), requiredSkills (string[]), aiActionSummary (string), managerBrief (string), workerBrief (string).',
   ].join('\n');
 
   const snapshot = {
@@ -317,6 +368,7 @@ async function analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, s
     currentMachineCount: (state.machines || []).length,
     nextMachineNumber,
     sectors: (state.sectors || []).map((s) => s.name),
+    machines: (state.machines || []).map((m) => ({ machineNumber: m.machineNumber, id: m.id, status: m.operationalStatus })),
     orders: (state.liveDemand || []).map((d) => ({ orderId: d.orderId, customer: d.customerName, currentUnits: d.currentDemandUnits })),
   };
 
@@ -324,10 +376,16 @@ async function analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, s
   if (res.ok && res.data && typeof res.data.aiActionSummary === 'string') {
     const pct = Math.max(0, Math.min(200, Number(res.data.demandIncreasePct || 0)));
     const units = Math.max(0, Math.round(Number(res.data.demandIncreaseUnits || 0)));
+    const aiFailed = Array.isArray(res.data.failedMachines) ? res.data.failedMachines.map(String) : [];
+    const aiRestored = Array.isArray(res.data.restoredMachines) ? res.data.restoredMachines.map(String) : [];
+    const mergedFailed = [...new Set([...statusEvents.failedMachines, ...aiFailed])];
+    const mergedRestored = [...new Set([...statusEvents.restoredMachines, ...aiRestored])];
     return {
       isAiGenerated: true,
       provider: res.provider,
-      newMachinesCount: Math.min(5, Math.max(0, Math.round(Number(res.data.newMachinesCount || 0)))),
+      newMachinesCount: mergedFailed.length ? 0 : Math.min(5, Math.max(0, Math.round(Number(res.data.newMachinesCount || 0)))),
+      failedMachines: mergedFailed,
+      restoredMachines: mergedRestored,
       newMachineName: String(res.data.newMachineName || `Smart Production Unit #${nextMachineNumber}`),
       sector: String(res.data.sector || senderSector || 'Sector A — Fabrication'),
       processType: ['CNC-5Axis', 'Press-Form', 'Weld-Frame', 'Assembly-QA'].includes(res.data.processType)
