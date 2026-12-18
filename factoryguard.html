@@ -85,13 +85,10 @@
     }
 
     .glass-panel {
-      background: rgba(8, 12, 28, 0.84);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid rgba(148, 163, 184, 0.18);
-      transition: border-color 0.35s var(--ease-out-expo), transform 0.35s var(--ease-out-expo), background-color 0.35s var(--ease-out-expo);
+      background: rgba(8, 12, 28, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.22);
     }
-    .glass-panel:hover { border-color: rgba(148, 163, 184, 0.32); }
+    .glass-panel:hover { border-color: rgba(148, 163, 184, 0.34); }
 
     .accent-text { color: var(--accent-primary); }
     .accent-bg { background-color: var(--accent-primary); }
@@ -163,7 +160,7 @@
       border-color: var(--accent-primary); background-color: rgba(var(--accent-rgb), 0.08);
     }
 
-    .ui-layer { transition: opacity 0.6s var(--ease-out-expo), transform 0.6s var(--ease-out-expo); }
+    .ui-layer { transition: opacity 0.3s ease; }
     body.inspect-mode .ui-fade-target { opacity: 0.12 !important; pointer-events: none !important; filter: blur(1px); }
     body.inspect-mode #webgl-canvas { cursor: grab; }
     body.inspect-mode #webgl-canvas:active { cursor: grabbing; }
@@ -203,18 +200,23 @@
 </head>
 <body class="min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-white">
 
-  <!-- Fallback Image + Looping Video Background + Vignette + 3D WebGL Neural Core + Film Grain -->
-  <div id="bg-image-layer" aria-hidden="true"></div>
-  <video id="bg-video-layer" autoplay muted loop playsinline preload="auto" poster="Artificial-Intelligence-MS_7-week-scaled.jpeg" aria-hidden="true">
-    <source src="gemini_generated_video_461f6ba7.mp4" type="video/mp4" />
-  </video>
-  <div class="vignette" aria-hidden="true"></div>
-  <canvas id="webgl-canvas" aria-label="Interactive 3D AI Neural Background"></canvas>
-  <div class="film-grain" aria-hidden="true"></div>
+  <!-- Dedicated Animated Background Layer (Isolated at z-index: 0) -->
+  <div id="fg-bg-layer" aria-hidden="true" style="position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;">
+    <div id="bg-image-layer" aria-hidden="true"></div>
+    <video id="bg-video-layer" autoplay muted loop playsinline preload="auto" poster="Artificial-Intelligence-MS_7-week-scaled.jpeg" aria-hidden="true">
+      <source src="gemini_generated_video_461f6ba7.mp4" type="video/mp4" />
+    </video>
+    <div class="vignette" aria-hidden="true"></div>
+    <canvas id="webgl-canvas" aria-label="Interactive 3D AI Neural Background"></canvas>
+    <div class="film-grain" aria-hidden="true"></div>
+  </div>
 
   <!-- Magnetic Reticle Cursor -->
   <div id="cursor-reticle" aria-hidden="true"></div>
   <div id="cursor-dot" aria-hidden="true"></div>
+
+  <!-- Static Foreground Content Container (Isolated at z-index: 10) -->
+  <div id="fg-foreground-shell" class="relative z-10 min-h-screen flex flex-col">
 
   <!-- 35mm Corner Registration Marks -->
   <div class="fixed inset-4 sm:inset-6 pointer-events-none z-10 hidden sm:block" aria-hidden="true">
@@ -239,7 +241,7 @@
               <span id="hud-brand-name" class="font-display font-semibold tracking-tight text-sm text-ivory">AI INVENTORY</span>
               <span class="font-mono text-[9px] tracking-widest uppercase px-1.5 py-0.5 rounded bg-white/10 accent-text border accent-border">FACTORYGUARD AI</span>
             </div>
-            <div id="hud-domain-sub" class="font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hidden sm:block max-w-[230px] truncate">20-MACHINE OPERATIONS SHELL</div>
+            <div id="hud-domain-sub" class="font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hidden sm:block max-w-[260px] truncate">AI INVENTORY // SMART PLANT A</div>
           </div>
         </button>
       </div>
@@ -323,41 +325,57 @@
     </div>
   </main>
 
-  <!-- CORNER FLOATING REAL-TIME COMPANY STOCK & DEMAND WIDGET -->
-  <aside id="stock-demand-widget" class="hidden fixed bottom-16 right-4 sm:right-6 z-30 ui-layer ui-fade-target glass-panel rounded-2xl p-3.5 w-[268px] sm:w-[288px] space-y-2 border accent-border shadow-2xl" aria-label="Company Stock and Demand Context">
+  <!-- CORNER FLOATING LIVE MARKET FEED WIDGET (Fixed Bounded Static Solid Opaque Panel, Top-10 + Search) -->
+  <aside id="stock-demand-widget" style="background-color: #050811;" class="hidden fixed bottom-16 right-4 sm:right-6 z-40 rounded-2xl p-3.5 w-[296px] sm:w-[322px] max-w-[calc(100vw-2rem)] overflow-hidden space-y-2 border border-slate-700/80 shadow-2xl" aria-label="Live Market Feed and Supply Demand Widget">
     <div class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-1.5 min-w-0">
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-        <span id="stock-widget-feed-label" class="font-mono text-[9px] tracking-[0.14em] uppercase text-[#CBD5E1] truncate">Simulated Live Feed</span>
+        <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+        <span id="stock-widget-feed-label" class="font-mono text-[9px] tracking-[0.14em] uppercase text-[#CBD5E1] truncate">Live Market Feed</span>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
-        <select id="stock-ticker-select" onchange="changeStockTicker(this.value)" class="fg-input rounded-lg px-1.5 py-0.5 font-mono text-[10px] text-white" aria-label="Select Company Ticker">
-          <option value="TATAMOTORS.NS">TATAMOTORS</option>
-          <option value="TCS.NS">TCS</option>
-          <option value="TATASTEEL.NS">TATASTEEL</option>
-          <option value="TSLA">TSLA</option>
+        <select id="stock-ticker-select" onchange="changeStockTicker(this.value)" class="fg-input rounded-lg px-1.5 py-0.5 font-mono text-[10px] text-white" aria-label="Select Top 10 Global Company">
+          <option value="AAPL">AAPL (Apple)</option>
+          <option value="MSFT">MSFT (Microsoft)</option>
+          <option value="NVDA">NVDA (NVIDIA)</option>
+          <option value="AMZN">AMZN (Amazon)</option>
+          <option value="GOOGL">GOOGL (Alphabet)</option>
+          <option value="META">META (Meta)</option>
+          <option value="TSLA">TSLA (Tesla)</option>
+          <option value="AVGO">AVGO (Broadcom)</option>
+          <option value="TSM">TSM (TSMC)</option>
+          <option value="LLY">LLY (Eli Lilly)</option>
         </select>
-        <button id="stock-widget-toggle" type="button" onclick="toggleStockWidgetCollapse()" class="w-5 h-5 rounded-md border border-white/15 flex items-center justify-center font-mono text-[11px] text-[#CBD5E1] hover:text-white" title="Minimize/Expand Stock Widget">&minus;</button>
+        <button id="stock-widget-toggle" type="button" onclick="toggleStockWidgetCollapse()" class="w-5 h-5 rounded-md border border-white/15 flex items-center justify-center font-mono text-[11px] text-[#CBD5E1] hover:text-white" title="Minimize/Expand Market Widget">&minus;</button>
       </div>
     </div>
     <div id="stock-widget-body" class="space-y-2">
+      <form onsubmit="searchStockCompany(event)" class="flex items-center gap-1.5">
+        <input id="stock-search-input" type="text" placeholder="Search ticker or company (e.g. NVDA, AMD)..." class="fg-input flex-1 min-w-0 rounded-lg px-2 py-1 font-mono text-[10px] text-white" />
+        <button type="submit" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-mono text-[10px] font-semibold text-white shrink-0">Go</button>
+      </form>
       <div class="flex items-baseline justify-between gap-2">
         <div class="min-w-0">
-          <div id="stock-company-name" class="font-display text-xs font-semibold text-white truncate">Tata Motors Ltd.</div>
-          <div id="stock-company-symbol" class="font-mono text-[10px] accent-text">TATAMOTORS.NS</div>
+          <div id="stock-company-name" class="font-display text-xs font-semibold text-white truncate">Apple Inc.</div>
+          <div id="stock-company-symbol" class="font-mono text-[10px] accent-text">AAPL</div>
         </div>
         <div class="text-right shrink-0">
-          <div id="stock-price" class="font-mono text-base font-bold text-white">&#8377;786.40</div>
-          <span id="stock-change-badge" class="inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] font-semibold bg-emerald-500/20 text-emerald-200 border-emerald-400/45">+1.42%</span>
+          <div id="stock-price" class="font-mono text-base font-bold text-white">$228.50</div>
+          <span id="stock-change-badge" class="inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] font-semibold bg-emerald-500/20 text-emerald-200 border-emerald-400/45">+1.24%</span>
         </div>
       </div>
-      <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-        <div class="text-[10px] font-mono text-[#CBD5E1]">
-          <div>Demand Pull</div>
-          <div id="stock-demand-rate" class="text-white font-semibold">54 u/hr (+17.4%)</div>
+      <div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-white/10 text-[10px] font-mono">
+        <div class="min-w-0">
+          <div class="text-[#94A3B8]">Demand Rate</div>
+          <div id="stock-demand-rate" class="text-white font-semibold truncate">54 u/hr (+17.4%)</div>
         </div>
-        <svg id="stock-sparkline" viewBox="0 0 96 28" class="w-24 h-7 shrink-0" aria-label="Stock trend sparkline">
-          <polyline id="stock-sparkline-line" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="2,20 18,17 34,19 50,13 66,14 82,8 94,6"></polyline>
+        <div class="min-w-0">
+          <div class="text-[#94A3B8]">Supply Rate</div>
+          <div id="stock-supply-rate" class="text-cyan-300 font-semibold truncate">50 u/hr (+1.8%)</div>
+        </div>
+      </div>
+      <div class="pt-0.5">
+        <svg id="stock-sparkline" viewBox="0 0 260 26" class="w-full h-6 block" aria-label="Stock trend sparkline">
+          <polyline id="stock-sparkline-line" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="2,20 45,17 90,19 135,13 180,14 225,8 258,6"></polyline>
         </svg>
       </div>
     </div>
@@ -401,6 +419,8 @@
       <span>LIVE 3D SYNC</span>
     </div>
   </aside>
+
+  </div><!-- /#fg-foreground-shell -->
 
   <script>
     // =========================================================================
@@ -800,14 +820,16 @@
 
     // Live Stock Widget & Ambient Weather (TEMP_API + Guntur Default) State
     const stockWidgetState = {
-      symbol: 'TATAMOTORS.NS',
-      companyName: 'Tata Motors Ltd.',
-      currency: 'INR',
-      price: 786.4,
-      changePct: 1.42,
-      trendPoints: [778.2, 779.8, 781.1, 780.4, 783.2, 784.5, 785.1, 786.4],
+      symbol: 'AAPL',
+      companyName: 'Apple Inc.',
+      currency: 'USD',
+      price: 228.5,
+      changePct: 1.24,
+      trendPoints: [224.2, 225.0, 226.1, 225.7, 226.9, 227.4, 227.9, 228.5],
       demandRateUnitsPerHr: 54,
       demandSurgePct: 17.4,
+      supplyRateUnitsPerHr: 50,
+      supplyTrendPct: 1.8,
       feedMode: 'Simulated Live Feed',
       isSimulated: true,
       collapsed: false,
@@ -1027,7 +1049,7 @@
       applyDashboardLanguage(uiState.language);
     }
 
-    // 1. EXECUTIVE OVERVIEW (Clear Workforce Counts + Machine-Worker Map 1..20+ + Current & Tata Live Demand API + AI Auto-Decisions)
+    // 1. EXECUTIVE OVERVIEW (Clear Workforce Counts + Machine-Worker Map 1..20+ + Current & AI Live Demand + AI Auto-Decisions)
     function renderOverview() {
       const ev = appState.evaluation;
       const bi = appState.businessImpact;
@@ -1039,7 +1061,7 @@
         offShiftExtraCount: 0,
         machineWorkerMap: [],
       };
-      const tata = appState.tataLiveDemand || {
+      const liveDemandInfo = appState.liveDemandRate || {
         currentDemandRateUnitsPerHr: 54,
         baselineRateUnitsPerHr: 46,
         surgePct: 17.4,
@@ -1056,14 +1078,14 @@
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           <div class="lg:col-span-8 space-y-4 hero-text-scrim">
             <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-panel">
-              <span class="w-1.5 h-1.5 rounded-full accent-bg animate-pulse"></span>
+              <span class="w-1.5 h-1.5 rounded-full accent-bg"></span>
               <span class="font-mono text-[11px] tracking-[0.16em] uppercase text-[#F8FAFC]">FLEET #1–#${appState.machines.length} ACTIVE // SHIFT: ${esc(wo.activeShift)} // ${esc(appState.activeScenario || 'LIVE TELEMETRY')}</span>
             </div>
             <h1 class="hero-headline-primary font-display font-medium text-3xl sm:text-5xl leading-[1.06] tracking-[-0.03em]">
               Autonomous Disruption<br /><span class="hero-headline-accent">Early Warning &amp; Control.</span>
             </h1>
             <p class="hero-subheadline-copy text-sm sm:text-base max-w-2xl leading-relaxed">
-              Clear Manager Overview: <strong>${wo.workersAvailableCount} workers available</strong> (${wo.workersWorkingCount} actively working on shift, ${wo.offShiftExtraCount} off-shift reserve), machine-by-machine worker assignments (#1–#${appState.machines.length}), current demand vs live Tata API demand rate, and technician AI auto-updates.
+              Clear Manager Overview: <strong>${wo.workersAvailableCount} workers available</strong> (${wo.workersWorkingCount} actively working on shift, ${wo.offShiftExtraCount} off-shift reserve), machine-by-machine worker assignments (#1–#${appState.machines.length}), current demand vs AI live demand rate, and technician AI auto-updates.
             </p>
             <div class="flex flex-wrap gap-2 pt-1">
               <button onclick="activateScenario('A')" class="px-3.5 py-2 rounded-xl glass-panel text-xs font-mono text-emerald-300 border-emerald-400/35 hover:border-emerald-400">SCENARIO A: NORMAL</button>
@@ -1076,10 +1098,10 @@
 
           <div class="lg:col-span-4 hidden lg:flex flex-col items-end justify-end">
             <div class="glass-panel rounded-2xl px-5 py-4 text-right max-w-[290px] space-y-1.5">
-              <div class="font-mono text-[10px] tracking-widest uppercase text-[#CBD5E1]">TATA LIVE DEMAND API RATE</div>
-              <div class="font-mono text-lg accent-text font-bold">${tata.currentDemandRateUnitsPerHr} u/hr <span class="${tata.surgePct >= 0 ? 'text-amber-300' : 'text-emerald-300'} text-xs">(${tata.surgePct >= 0 ? '+' : ''}${tata.surgePct}%)</span></div>
-              <div class="font-mono text-[11px] text-[#CBD5E1]">${esc(tata.signal)}</div>
-              <button id="btn-refresh-tata-hero" onclick="refreshTataLiveDemand()" class="mt-1 px-3 py-1 rounded-lg accent-soft-bg border accent-border text-[10px] font-mono text-white">SYNC TATA LIVE API</button>
+              <div class="font-mono text-[10px] tracking-widest uppercase text-[#CBD5E1]">AI LIVE DEMAND RATE</div>
+              <div class="font-mono text-lg accent-text font-bold">${liveDemandInfo.currentDemandRateUnitsPerHr} u/hr <span class="${liveDemandInfo.surgePct >= 0 ? 'text-amber-300' : 'text-emerald-300'} text-xs">(${liveDemandInfo.surgePct >= 0 ? '+' : ''}${liveDemandInfo.surgePct}%)</span></div>
+              <div class="font-mono text-[11px] text-[#CBD5E1]">${esc(liveDemandInfo.signal)}</div>
+              <button id="btn-refresh-demand-hero" onclick="refreshAiLiveDemand()" class="mt-1 px-3 py-1 rounded-lg accent-soft-bg border accent-border text-[10px] font-mono text-white">SYNC LIVE API</button>
             </div>
           </div>
         </div>
@@ -1090,7 +1112,7 @@
           </div>
         `}
 
-        <!-- Primary Manager Overview Strip: Workers Available, Working, Machines 1..20+, Current + Tata Demand, Alerts -->
+        <!-- Primary Manager Overview Strip: Workers Available, Working, Machines 1..20+, Current + AI Live Demand, Alerts -->
         <div class="telemetry-bar rounded-2xl p-5 grid grid-cols-2 lg:grid-cols-4 gap-5">
           <div>
             <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">01 // WORKERS AVAILABLE &amp; WORKING</div>
@@ -1103,9 +1125,9 @@
             <div class="telemetry-caption text-xs">${criticals} Critical Alerts • ${aiManaged} AI Pending Verify</div>
           </div>
           <div class="lg:border-l lg:border-white/10 lg:pl-5">
-            <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">03 // CURRENT &amp; TATA LIVE DEMAND</div>
+            <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">03 // CURRENT &amp; AI LIVE DEMAND</div>
             <div class="telemetry-value font-display text-2xl sm:text-3xl font-medium mt-1">${totalLiveDemand} <span class="font-mono text-xs accent-text">UNITS</span></div>
-            <div class="telemetry-caption text-xs">Tata Live API: <strong class="accent-text">${tata.currentDemandRateUnitsPerHr} u/hr</strong> (${tata.surgePct >= 0 ? '+' : ''}${tata.surgePct}%)</div>
+            <div class="telemetry-caption text-xs">Live Demand API: <strong class="accent-text">${liveDemandInfo.currentDemandRateUnitsPerHr} u/hr</strong> (${liveDemandInfo.surgePct >= 0 ? '+' : ''}${liveDemandInfo.surgePct}%)</div>
           </div>
           <div class="lg:border-l lg:border-white/10 lg:pl-5">
             <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">04 // INVENTORY &amp; STAFFING GAPS</div>
@@ -1241,23 +1263,23 @@
             }
           </div>
 
-          <!-- Right: Tata Live Demand API + Demand Adjuster & Manager Notifications Feed -->
+          <!-- Right: AI Live Demand API + Demand Adjuster & Manager Notifications Feed -->
           <div class="lg:col-span-5 space-y-5">
             <div class="glass-panel rounded-2xl p-5 space-y-3">
               <div class="flex items-center justify-between">
                 <div>
-                  <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">TATA LIVE DEMAND API RATE &amp; AUTO-BALANCER</div>
-                  <h2 class="font-display text-base font-medium text-white">Current Demand vs Live Tata Pull Rate</h2>
+                  <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">AI LIVE DEMAND RATE &amp; AUTO-BALANCER</div>
+                  <h2 class="font-display text-base font-medium text-white">Current Demand vs Live Enterprise Pull Rate</h2>
                 </div>
-                <button id="btn-refresh-tata" onclick="refreshTataLiveDemand()" class="px-2.5 py-1.5 rounded-xl accent-soft-bg border accent-border text-[10px] font-mono text-white">POLL TATA API</button>
+                <button id="btn-refresh-demand" onclick="refreshAiLiveDemand()" class="px-2.5 py-1.5 rounded-xl accent-soft-bg border accent-border text-[10px] font-mono text-white">POLL LIVE API</button>
               </div>
               <div class="rounded-xl bg-[#040712]/80 border border-sky-400/25 p-3 text-xs space-y-1">
                 <div class="flex justify-between font-mono">
-                  <span class="text-[#CBD5E1]">${esc(tata.customer || 'Tata Live Feed')}</span>
-                  <span class="accent-text font-bold">${tata.currentDemandRateUnitsPerHr} units/hr (${tata.surgePct >= 0 ? '+' : ''}${tata.surgePct}%)</span>
+                  <span class="text-[#CBD5E1]">${esc(liveDemandInfo.customer || 'AI Inventory Demand Feed')}</span>
+                  <span class="accent-text font-bold">${liveDemandInfo.currentDemandRateUnitsPerHr} units/hr (${liveDemandInfo.surgePct >= 0 ? '+' : ''}${liveDemandInfo.surgePct}%)</span>
                 </div>
-                <div class="text-[11px] text-[#CBD5E1]">${esc(tata.supplyReadinessNote || tata.signal)}</div>
-                <div class="font-mono text-[10px] text-emerald-300">Source: ${esc(tata.apiSource)} • Next Shift Forecast: ${tata.forecastNextShiftUnits || Math.round(tata.currentDemandRateUnitsPerHr * 8)}u</div>
+                <div class="text-[11px] text-[#CBD5E1]">${esc(liveDemandInfo.supplyReadinessNote || liveDemandInfo.signal)}</div>
+                <div class="font-mono text-[10px] text-emerald-300">Source: ${esc(liveDemandInfo.apiSource)} • Next Shift Forecast: ${liveDemandInfo.forecastNextShiftUnits || Math.round(liveDemandInfo.currentDemandRateUnitsPerHr * 8)}u</div>
               </div>
               <form onsubmit="submitLiveDemandUpdate(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 <select id="dem-order" class="fg-input rounded-xl px-2.5 py-2 font-mono">
@@ -1307,6 +1329,7 @@
             <div class="flex flex-wrap gap-1.5">
               <button type="button" onclick="fillSupervisorChat('1 new machine added in ${esc(appState.user.sector || 'Sector A')}')" class="px-2.5 py-1 rounded-lg accent-soft-bg border accent-border font-mono text-[10px] text-white">+ 1 New Machine</button>
               <button type="button" onclick="fillSupervisorChat('Demand increased in 10% tomorrow')" class="px-2.5 py-1 rounded-lg accent-soft-bg border accent-border font-mono text-[10px] text-white">Demand +10% Tomorrow</button>
+              <button type="button" onclick="fillSupervisorChat('I need an electrician at M-16')" class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/45 font-mono text-[10px] text-amber-200">Need Electrician (M-16)</button>
               <button type="button" onclick="fillSupervisorChat('Machine 16 is not working')" class="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-400/45 font-mono text-[10px] text-rose-200">Report M-16 Down</button>
             </div>
           </div>
@@ -1768,7 +1791,8 @@
               <div class="text-xs text-[#CBD5E1] mt-1">Assigned Machine: <strong class="accent-text font-mono">${esc(p.assignedMachineId || 'M-201')}</strong> <span class="px-1.5 py-0.5 rounded-full border font-mono text-[9px] ${badgeClass(assignedMachineStatus)}">${esc(assignedMachineStatus)}</span> • Site: <strong class="text-white">${esc(p.site)}</strong> • Sector: <strong class="text-white">${esc(p.sector)}</strong> • Skill: <strong class="text-white">${esc(p.skill)}</strong> • Shift: <strong class="${p.shift === (wv.activeShift || 'Day') ? 'text-emerald-300' : 'text-amber-300'}">${esc(p.shift)}</strong></div>
               ${offlineMachines.length ? `<div class="mt-2 font-mono text-[11px] text-rose-300">LIVE FLEET ALERTS: ${offlineMachines.map((m) => `#${m.machineNumber} (${esc(m.id)}: ${esc(m.operationalStatus)})`).join(' • ')}</div>` : ''}
             </div>
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span id="worker-notif-badge" class="px-3 py-1.5 rounded-xl ${(wv.notifications || []).length ? 'bg-amber-500/20 border border-amber-400/50 text-amber-200' : 'glass-panel text-[#CBD5E1]'} text-xs font-mono font-semibold">Alerts: ${(wv.notifications || []).length}</span>
               <button onclick="updateAttendance('${esc(p.employeeId)}', 'Present', 'Available')" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-semibold text-emerald-200">Check In / Available</button>
               <button onclick="updateAttendance('${esc(p.employeeId)}', 'Present', 'Unavailable')" class="px-3 py-1.5 rounded-xl glass-panel text-xs font-semibold text-[#CBD5E1]">Mark Unavailable</button>
             </div>
@@ -1782,8 +1806,8 @@
                     <div class="glass-panel rounded-2xl p-5 border ${d.status === 'Pending' ? 'border-amber-400/60 bg-amber-950/20' : d.status === 'Accepted / In Progress' ? 'border-emerald-400/50 bg-emerald-950/20' : 'border-rose-400/50 bg-rose-950/20'} space-y-3 shadow-lg">
                       <div class="flex flex-wrap items-center justify-between gap-2">
                         <div class="flex items-center gap-2">
-                          <span class="w-2.5 h-2.5 rounded-full ${d.status === 'Pending' ? 'bg-amber-400 animate-ping' : d.status === 'Accepted / In Progress' ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
-                          <span class="font-mono text-[11px] font-bold uppercase tracking-wider ${d.status === 'Pending' ? 'text-amber-300' : d.status === 'Accepted / In Progress' ? 'text-emerald-300' : 'text-rose-300'}">Urgent Specialist Dispatch • ${esc(d.dispatchId)} • ${esc(d.requiredSpecialty)}</span>
+                          <span class="w-2.5 h-2.5 rounded-full ${d.status === 'Pending' ? 'bg-amber-400' : d.status === 'Accepted / In Progress' ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+                          <span class="font-mono text-[11px] font-bold uppercase tracking-wider ${d.status === 'Pending' ? 'text-amber-300' : d.status === 'Accepted / In Progress' ? 'text-emerald-300' : 'text-rose-300'}">Urgent Specialist Dispatch • ${esc(d.dispatchId)} • ${esc(d.requiredSpecialty)}${d.targetRole ? ` (${esc(d.targetRole)})` : ''}</span>
                         </div>
                         <span class="px-2.5 py-0.5 rounded-full border font-mono text-[10px] font-semibold ${badgeClass(d.status)}">${esc(d.status)}</span>
                       </div>
@@ -1819,7 +1843,7 @@
             </div>
             <p class="text-xs text-[#CBD5E1]">Describe machine additions, demand changes, or floor updates in plain text. Our AI API automatically assigns sequential machine numbers (#21, #22...), increases inventory/order demand, updates the Manager dashboard, and alerts extra workers not currently in the active shift.</p>
             <form onsubmit="submitTechnicianQuery(event)" class="flex flex-col sm:flex-row gap-2.5 text-xs">
-              <textarea id="tech-query-input" rows="2" required oninput="techQueryDraft=this.value" placeholder="Example: Commissioned 1 new CNC Press machine #${nextNum} in Sector C and Tata demand increased by +85 units on ORD-4082. Need extra off-shift workers." class="fg-input flex-1 rounded-xl px-3 py-2 font-mono">${esc(techQueryDraft)}</textarea>
+              <textarea id="tech-query-input" rows="2" required oninput="techQueryDraft=this.value" placeholder="Example: Commissioned 1 new CNC Press machine #${nextNum} in Sector C and enterprise demand increased by +85 units on ORD-4082. Need extra off-shift workers." class="fg-input flex-1 rounded-xl px-3 py-2 font-mono">${esc(techQueryDraft)}</textarea>
               <button id="tech-query-submit" type="submit" ${chatbotSending ? 'disabled' : ''} class="px-5 py-2.5 rounded-xl bg-ivory text-obsidian font-mono font-semibold hover:bg-white shrink-0 disabled:opacity-60">${chatbotSending ? 'AI UPDATING...' : 'ANALYZE & AUTO-UPDATE'}</button>
             </form>
             ${
@@ -1893,14 +1917,20 @@
             <!-- Change Notifications & Urgent Staffing Requests -->
             <div class="lg:col-span-6 space-y-5">
               <div class="glass-panel rounded-2xl p-5 space-y-3">
-                <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">CHANGE NOTIFICATIONS &amp; WORKLOAD UPDATES</div>
-                <h2 class="font-display text-lg font-medium text-white">AI &amp; Manager Assignment Alerts</h2>
-                <div class="space-y-2 max-h-60 overflow-y-auto text-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">CHANGE NOTIFICATIONS &amp; WORKLOAD UPDATES</div>
+                    <h2 class="font-display text-lg font-medium text-white">AI &amp; Manager Assignment Alerts</h2>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full font-mono text-[10px] ${(wv.notifications || []).length ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40' : 'bg-slate-800 text-slate-300 border border-slate-700'}">${(wv.notifications || []).length} active</span>
+                </div>
+                <div id="worker-notifications-stream" class="space-y-2 max-h-64 overflow-y-auto text-xs">
                   ${(wv.notifications || []).map((n) => `
-                    <div class="rounded-xl bg-[#040712]/70 border border-sky-400/30 p-3 space-y-1">
-                      <div class="flex justify-between font-mono text-[10px]"><span class="accent-text font-semibold">${esc(n.source || 'SYSTEM')}</span><span class="text-[#CBD5E1]">${esc(n.createdAt)}</span></div>
+                    <div class="rounded-xl bg-[#040712]/80 border ${n.targetRole ? 'border-amber-400/45' : 'border-sky-400/30'} p-3 space-y-1">
+                      <div class="flex flex-wrap justify-between gap-1 font-mono text-[10px]"><span class="accent-text font-semibold">${esc(n.source || 'SYSTEM')}${n.targetRole ? ` • ROLE: ${esc(n.targetRole)}` : ''}${n.machineId ? ` • ${esc(n.machineId)}` : ''}</span><span class="text-[#CBD5E1]">${esc(n.createdAt)}</span></div>
                       <div class="font-semibold text-white">${esc(n.title)}</div>
-                      <div class="text-[#CBD5E1]">${esc(n.message)}</div>
+                      <div class="text-[#CBD5E1]">${esc(n.actionText || n.message)}</div>
+                      ${n.location ? `<div class="font-mono text-[10px] text-cyan-300">Location: ${esc(n.location)}</div>` : ''}
                     </div>`).join('') || '<div class="text-xs text-[#CBD5E1]">No assignment changes yet.</div>'}
                 </div>
               </div>
@@ -2902,14 +2932,14 @@
     }
 
     // =========================================================================
-    // 5. CORNER REAL-TIME COMPANY STOCK & DEMAND WIDGET
+    // 5. CORNER LIVE MARKET FEED WIDGET (STATIC BOUNDED PANEL, TOP-10 + SEARCH)
     // =========================================================================
     function renderStockWidgetDom() {
       const s = stockWidgetState;
       const widget = document.getElementById('stock-demand-widget');
       if (!widget) return;
       widget.classList.remove('hidden');
-      const curSym = s.currency === 'USD' ? '$' : '\u20B9';
+      const curSym = s.currency === 'INR' ? '\u20B9' : '$';
       const isUp = s.changePct >= 0;
 
       const feedLbl = document.getElementById('stock-widget-feed-label');
@@ -2918,6 +2948,7 @@
       const priceEl = document.getElementById('stock-price');
       const badgeEl = document.getElementById('stock-change-badge');
       const demEl = document.getElementById('stock-demand-rate');
+      const supEl = document.getElementById('stock-supply-rate');
       const lineEl = document.getElementById('stock-sparkline-line');
       const bodyEl = document.getElementById('stock-widget-body');
       const toggleBtn = document.getElementById('stock-widget-toggle');
@@ -2933,17 +2964,22 @@
           : 'inline-block px-1.5 py-0.5 rounded-full border font-mono text-[9px] font-semibold bg-rose-500/20 text-rose-200 border-rose-400/45';
       }
       if (demEl) {
-        const rate = appState?.tataLiveDemand?.currentDemandRateUnitsPerHr ?? s.demandRateUnitsPerHr;
-        const surge = appState?.tataLiveDemand?.surgePct ?? s.demandSurgePct;
+        const rate = s.demandRateUnitsPerHr ?? appState?.liveDemandRate?.currentDemandRateUnitsPerHr ?? 54;
+        const surge = s.demandSurgePct ?? appState?.liveDemandRate?.surgePct ?? 17.4;
         demEl.textContent = `${rate} u/hr (${surge >= 0 ? '+' : ''}${surge}%)`;
+      }
+      if (supEl) {
+        const supRate = s.supplyRateUnitsPerHr ?? 50;
+        const supTrend = s.supplyTrendPct ?? 1.8;
+        supEl.textContent = `${supRate} u/hr (${supTrend >= 0 ? '+' : ''}${supTrend}%)`;
       }
       if (lineEl && Array.isArray(s.trendPoints) && s.trendPoints.length >= 2) {
         const pts = s.trendPoints;
         const minP = Math.min(...pts), maxP = Math.max(...pts);
         const span = Math.max(0.01, maxP - minP);
         const coords = pts.map((v, i) => {
-          const x = Math.round((i / (pts.length - 1)) * 92 + 2);
-          const y = Math.round(24 - ((v - minP) / span) * 18);
+          const x = Math.round((i / (pts.length - 1)) * 252 + 4);
+          const y = Math.round(22 - ((v - minP) / span) * 16);
           return `${x},${y}`;
         }).join(' ');
         lineEl.setAttribute('points', coords);
@@ -2956,15 +2992,29 @@
       }
     }
 
-    async function refreshStockWidget() {
+    async function refreshStockWidget(customQuery = null) {
       try {
-        const data = await api(`/api/market/stock?symbol=${encodeURIComponent(stockWidgetState.symbol)}`);
+        const param = customQuery
+          ? `q=${encodeURIComponent(customQuery)}`
+          : `symbol=${encodeURIComponent(stockWidgetState.symbol)}`;
+        const data = await api(`/api/market/stock?${param}`);
         Object.assign(stockWidgetState, data, { lastServerSyncMs: Date.now() });
+        const sel = document.getElementById('stock-ticker-select');
+        if (sel && [...sel.options].some((o) => o.value === data.symbol)) {
+          sel.value = data.symbol;
+        }
       } catch (_) {
         stockWidgetState.feedMode = 'Simulated Live Feed';
         stockWidgetState.isSimulated = true;
       }
       renderStockWidgetDom();
+    }
+
+    function searchStockCompany(e) {
+      if (e) e.preventDefault();
+      const q = (document.getElementById('stock-search-input')?.value || '').trim();
+      if (!q) return;
+      refreshStockWidget(q);
     }
 
     function tickStockWidget() {
@@ -2978,6 +3028,8 @@
 
     function changeStockTicker(symbol) {
       stockWidgetState.symbol = symbol;
+      const inp = document.getElementById('stock-search-input');
+      if (inp) inp.value = '';
       refreshStockWidget();
     }
 
@@ -2985,15 +3037,15 @@
       stockWidgetState.collapsed = !stockWidgetState.collapsed;
       renderStockWidgetDom();
     }
-    async function refreshTataLiveDemand() {
+    async function refreshAiLiveDemand() {
       try {
-        const res = await api('/api/demand/tata-live/refresh', { method: 'POST' });
+        const res = await api('/api/demand/live/refresh', { method: 'POST' });
         await refreshState();
-        showToast(`Tata Live API Synced: ${res.currentDemandRateUnitsPerHr} u/hr (${res.surgePct >= 0 ? '+' : ''}${res.surgePct}%)`);
+        showToast(`AI Live Demand Synced: ${res.currentDemandRateUnitsPerHr} u/hr (${res.surgePct >= 0 ? '+' : ''}${res.surgePct}%)`);
       } catch (e) { showToast(e.message, true); }
     }
     function fillTechQuerySample(nextNum) {
-      const txt = `Commissioned 1 new CNC Press machine #${nextNum} in Sector C and Tata demand increased by +85 units on ORD-4082. Need extra off-shift workers.`;
+      const txt = `Commissioned 1 new CNC Press machine #${nextNum} in Sector C and enterprise demand increased by +85 units on ORD-4082. Need extra off-shift workers.`;
       techQueryDraft = txt;
       const el = document.getElementById('tech-query-input');
       if (el) { el.value = txt; el.focus(); }
@@ -3148,7 +3200,6 @@
       if (window.FG_I18N) {
         uiState.language = window.FG_I18N.getSavedLanguage();
         window.FG_I18N.populateLanguageSelect(document.getElementById('hud-lang-select'), uiState.language);
-        window.FG_I18N.initParallaxAndGlowFX();
         applyDashboardLanguage(uiState.language);
       }
       initCustomCursorAndOrbit();

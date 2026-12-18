@@ -1,5 +1,5 @@
--- FactoryGuard AI (TCS Inventory) — Dedicated PostgreSQL Schema
--- Target DB: factoryguard_tcs_db (completely isolated from existing databases)
+-- FactoryGuard AI (AI Inventory) — Dedicated PostgreSQL Schema
+-- Target DB: factoryguard_ai_db (completely isolated from existing databases)
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 

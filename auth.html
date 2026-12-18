@@ -177,7 +177,7 @@
   <!-- Top Telemetry Ticker Bar -->
   <div class="fintech-ticker-bar fixed top-0 left-0 right-0 h-9 z-20 flex items-center overflow-hidden select-none">
     <div class="ticker-track whitespace-nowrap items-center font-mono text-[11px] tracking-[0.12em] uppercase text-slate-300 gap-7 pr-7">
-      <span>TCS INVENTORY: <strong class="text-sky-400 font-semibold">FACTORYGUARD AI</strong></span>
+      <span>AI INVENTORY: <strong class="text-sky-400 font-semibold">FACTORYGUARD AI</strong></span>
       <span>•</span>
       <span>RISK ENGINE: <strong class="text-emerald-400 font-semibold">5 CATEGORIES ACTIVE</strong></span>
       <span>•</span>
@@ -190,7 +190,7 @@
       <span>PLANT TELEMETRY: <strong class="text-sky-400 font-semibold">M-01..M-201</strong></span>
       <span>•</span>
       <!-- Duplicate for seamless loop -->
-      <span>TCS INVENTORY: <strong class="text-sky-400 font-semibold">FACTORYGUARD AI</strong></span>
+      <span>AI INVENTORY: <strong class="text-sky-400 font-semibold">FACTORYGUARD AI</strong></span>
       <span>•</span>
       <span>RISK ENGINE: <strong class="text-emerald-400 font-semibold">5 CATEGORIES ACTIVE</strong></span>
       <span>•</span>
@@ -375,7 +375,7 @@
               </div>
               <div class="space-y-1">
                 <label id="lbl-signin-identifier" for="signin-identifier" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Email Address</label>
-                <input id="signin-identifier" type="text" autocomplete="email" placeholder="manager@tcs-plant.in" class="auth-input w-full rounded-xl px-4 py-2.5 text-sm" />
+                <input id="signin-identifier" type="text" autocomplete="email" placeholder="manager@ai-plant.io" class="auth-input w-full rounded-xl px-4 py-2.5 text-sm" />
               </div>
             </div>
 
@@ -432,9 +432,12 @@
                   <label for="signup-worker-skill" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Primary Skill</label>
                   <select id="signup-worker-skill" class="auth-input w-full rounded-xl px-3 py-2 text-xs">
                     <option value="Fabricator">Fabricator</option>
-                    <option value="Electrician">Electrician</option>
+                    <option value="Electrician">Electrician Engineer</option>
+                    <option value="Mechanical Technician">Mechanical Technician</option>
+                    <option value="Hydraulics Specialist">Hydraulics Specialist</option>
+                    <option value="Welder">Welder</option>
+                    <option value="Quality Inspector">Quality Inspector</option>
                     <option value="CNC Operator">CNC Operator</option>
-                    <option value="QA Inspector">QA Inspector</option>
                     <option value="Site Supervisor">Site Supervisor</option>
                   </select>
                 </div>
@@ -452,7 +455,7 @@
             <div id="signup-supervisor-fields" class="hidden space-y-3">
               <div class="space-y-1">
                 <label for="signup-sup-id" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Supervisor ID or Email</label>
-                <input id="signup-sup-id" type="text" placeholder="SUP-204 or sup@tcs-plant.in" class="auth-input w-full rounded-xl px-4 py-2 text-sm" />
+                <input id="signup-sup-id" type="text" placeholder="SUP-204 or sup@ai-plant.io" class="auth-input w-full rounded-xl px-4 py-2 text-sm" />
               </div>
               <div class="space-y-1">
                 <label for="signup-sup-sector" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Assigned Sector</label>
@@ -468,7 +471,7 @@
             <div id="signup-manager-fields" class="hidden space-y-3">
               <div class="space-y-1">
                 <label for="signup-mgr-email" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Manager Email</label>
-                <input id="signup-mgr-email" type="email" autocomplete="email" placeholder="manager@tcs-plant.in" class="auth-input w-full rounded-xl px-4 py-2 text-sm" />
+                <input id="signup-mgr-email" type="email" autocomplete="email" placeholder="manager@ai-plant.io" class="auth-input w-full rounded-xl px-4 py-2 text-sm" />
               </div>
 
               <div class="space-y-1">
@@ -633,7 +636,7 @@
         facIn.required = true;
         idIn.required = true;
         idLbl.textContent = currentRole === 'manager' ? 'Manager Email' : 'Supervisor ID or Email';
-        idIn.placeholder = currentRole === 'manager' ? 'manager@tcs-plant.in' : 'SUP-201 or sup@tcs-plant.in';
+        idIn.placeholder = currentRole === 'manager' ? 'manager@ai-plant.io' : 'SUP-201 or sup@ai-plant.io';
       }
 
       // Sign Up field toggles

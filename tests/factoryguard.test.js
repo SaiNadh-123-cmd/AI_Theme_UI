@@ -102,7 +102,7 @@ test('3. Scenarios A, B, and C: Normal has zero false criticals; C links M-201 a
       { id: 'M-03', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], freeCapacityUnits: 60, operationalStatus: 'Online' },
     ],
     orders: [{ orderId: 'ORD-4082', sector: 'Sector A — Fabrication', machineId: 'M-201', customerId: 'CUST-01' }],
-    customers: [{ customerId: 'CUST-01', companyName: 'Tata Motors EV', slaPriority: 'Tier-1', historicalOnTimePct: 96.2 }],
+    customers: [{ customerId: 'CUST-01', companyName: 'Apex Mobility EV', slaPriority: 'Tier-1', historicalOnTimePct: 96.2 }],
     workers: [],
     thresholds: DEFAULT_THRESHOLDS,
     referenceTimeIso: SCENARIOS.C.referenceTimeIso,
@@ -139,7 +139,7 @@ test('4. Auth & RBAC Rules: Worker ID+988573, Manager 988573+Email+8-digit 98857
   // Reject invalid 8-digit manager code
   const badMgr = await httpJson('/api/auth/signup', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'bad@tcs.com', managerCode: '11112222', password: 'password123' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'bad@ai-plant.io', managerCode: '11112222', password: 'password123' }),
   });
   assert.equal(badMgr.status, 403);
 
@@ -173,7 +173,7 @@ test('4. Auth & RBAC Rules: Worker ID+988573, Manager 988573+Email+8-digit 98857
   // Valid Manager signup (Factory Code 988573 + Email + Password + 8-digit 98857368)
   const mUp = await httpJson('/api/auth/signup', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', managerCode: '98857368', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', managerCode: '98857368', password: 'mgrpassword' }),
   });
   assert.equal(mUp.status, 201);
   const mgrCookie = mUp.headers.get('set-cookie').split(';')[0];
@@ -181,7 +181,7 @@ test('4. Auth & RBAC Rules: Worker ID+988573, Manager 988573+Email+8-digit 98857
   // Manager in factory 774411 is isolated from factory 988573
   const mOther = await httpJson('/api/auth/signup', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '774411', email: 'other.mgr@tcs-plant.in', managerCode: '98857368', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '774411', email: 'other.mgr@ai-plant.io', managerCode: '98857368', password: 'mgrpassword' }),
   });
   assert.equal(mOther.status, 201);
   const otherCookie = mOther.headers.get('set-cookie').split(';')[0];
@@ -249,7 +249,7 @@ test('4. Auth & RBAC Rules: Worker ID+988573, Manager 988573+Email+8-digit 98857
 test('5. 20-Machine Fleet, Worker Problem Reporting, Manager SLA Timeout -> AI Auto-Decision, Manager Verify/Override, and Live Demand Rebalancing', async () => {
   const mIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
   });
   assert.equal(mIn.status, 200);
   const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
@@ -319,7 +319,7 @@ test('5. 20-Machine Fleet, Worker Problem Reporting, Manager SLA Timeout -> AI A
 test('6. Workforce Overview (1-20), Tata Live Demand API, Technician Query AI -> Machine #21 + Off-Shift Callout, and Manager CSV Prediction Dashboard', async () => {
   const mIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
   });
   assert.equal(mIn.status, 200);
   const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
@@ -339,20 +339,20 @@ test('6. Workforce Overview (1-20), Tata Live Demand API, Technician Query AI ->
   assert.equal(st0.body.workforceOverview.machineWorkerMap[0].machineNumber, 1);
   assert.equal(st0.body.workforceOverview.machineWorkerMap[19].machineNumber, 20);
 
-  // Verify Tata Live Demand API refresh
-  const tataRes = await httpJson('/api/demand/tata-live/refresh', {
+  // Verify AI Live Demand API refresh
+  const liveDemRes = await httpJson('/api/demand/live/refresh', {
     method: 'POST',
     headers: { Cookie: mgrCookie },
   });
-  assert.equal(tataRes.status, 200);
-  assert.ok(tataRes.body.currentDemandRateUnitsPerHr > 0);
+  assert.equal(liveDemRes.status, 200);
+  assert.ok(liveDemRes.body.currentDemandRateUnitsPerHr > 0);
 
   // Technician submits query: add 1 new CNC machine (#21) + increase demand + notify off-shift extra workers
   const tqRes = await httpJson('/api/technician/query', {
     method: 'POST',
     headers: { Cookie: workerCookie },
     body: JSON.stringify({
-      query: 'Commissioned 1 new CNC Press machine in Sector C and Tata demand increased by +85 units on ORD-4082. Need extra off-shift crew.',
+      query: 'Commissioned 1 new CNC Press machine in Sector C and enterprise demand increased by +85 units on ORD-4082. Need extra off-shift crew.',
     }),
   });
   assert.equal(tqRes.status, 201);
@@ -388,7 +388,7 @@ test('6. Workforce Overview (1-20), Tata Live Demand API, Technician Query AI ->
   // Supervisor signs up & uses Chatbot ("1 new machine added" and "demand increased in 10% tomorrow") -> auto-updates #22 + Manager assignments
   const supUp = await httpJson('/api/auth/signup', {
     method: 'POST',
-    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', email: 'sup.floor@tcs-plant.in', sector: 'Sector B — Precision CNC', password: 'suppassword' }),
+    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', email: 'sup.floor@ai-plant.io', sector: 'Sector B — Precision CNC', password: 'suppassword' }),
   });
   assert.equal(supUp.status, 201);
   const supCookie = supUp.headers.get('set-cookie').split(';')[0];
@@ -453,7 +453,7 @@ test('8. Worker Portal Single-View Navigation Config & Sub-Route Redirects', asy
 
   const mIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
   });
   assert.equal(mIn.status, 200);
   const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
@@ -477,7 +477,7 @@ test('8. Worker Portal Single-View Navigation Config & Sub-Route Redirects', asy
 test('9. Team Roster New Joiners, Secure TEMP_API Weather (Guntur Fallback + Geo), Stock Widget API & Flexible CSV Analytics', async () => {
   const mIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
   });
   assert.equal(mIn.status, 200);
   const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
@@ -496,7 +496,7 @@ test('9. Team Roster New Joiners, Secure TEMP_API Weather (Guntur Fallback + Geo
   const mRoster = await httpJson('/api/roster', { headers: { Cookie: mgrCookie } });
   assert.equal(mRoster.status, 200);
   assert.ok(mRoster.body.roster.some((p) => p.employeeId === 'EMP-501' && p.role === 'worker' && p.isNew === true));
-  assert.ok(mRoster.body.roster.some((p) => p.email === 'sup.floor@tcs-plant.in' && p.role === 'supervisor' && p.isNew === true));
+  assert.ok(mRoster.body.roster.some((p) => p.email === 'sup.floor@ai-plant.io' && p.role === 'supervisor' && p.isNew === true));
 
   // Ambient weather defaults to Guntur, Andhra Pradesh, India (16.3067, 80.4365) without leaking TEMP_API
   const gunturWeather = await httpJson('/api/weather/ambient', { headers: { Cookie: mgrCookie } });
@@ -512,12 +512,20 @@ test('9. Team Roster New Joiners, Secure TEMP_API Weather (Guntur Fallback + Geo
   assert.equal(geoWeather.body.sourceMode, 'geolocation');
   assert.ok(Number.isFinite(geoWeather.body.tempC));
 
-  // Stock & Demand widget API supports default TATAMOTORS.NS & switchable tickers
-  const stockTata = await httpJson('/api/market/stock?symbol=TATAMOTORS.NS', { headers: { Cookie: mgrCookie } });
-  assert.equal(stockTata.status, 200);
-  assert.equal(stockTata.body.symbol, 'TATAMOTORS.NS');
-  assert.ok(stockTata.body.price > 0);
-  assert.ok(stockTata.body.demandRateUnitsPerHr > 0);
+  // Stock & Demand/Supply widget API supports Top 10 Global Companies (AAPL, MSFT, NVDA, etc.) & live search
+  const stockAapl = await httpJson('/api/market/stock?symbol=AAPL', { headers: { Cookie: mgrCookie } });
+  assert.equal(stockAapl.status, 200);
+  assert.equal(stockAapl.body.symbol, 'AAPL');
+  assert.ok(stockAapl.body.price > 0);
+  assert.ok(stockAapl.body.demandRateUnitsPerHr > 0);
+  assert.ok(stockAapl.body.supplyRateUnitsPerHr > 0);
+  assert.equal(stockAapl.body.top10.length, 10);
+
+  const stockSearch = await httpJson('/api/market/stock?q=NVIDIA', { headers: { Cookie: mgrCookie } });
+  assert.equal(stockSearch.status, 200);
+  assert.equal(stockSearch.body.symbol, 'NVDA');
+  assert.ok(stockSearch.body.demandRateUnitsPerHr > 0);
+  assert.ok(stockSearch.body.supplyRateUnitsPerHr > 0);
 
   // Arbitrary general CSV schema works cleanly on /api/predictions/analyze-csv
   const customCsv = 'Category,Product,Demand,Status\nEV Motors,Stator Core,120,Active\nPowertrain,Rotor Shaft,165,Urgent\nBattery,Cooling Plate,95,Normal\nEV Motors,Busbar,190,Active';
@@ -533,14 +541,14 @@ test('9. Team Roster New Joiners, Secure TEMP_API Weather (Guntur Fallback + Geo
 test('10. Global Real-Time Sync (SSE /api/events), Chatbot "Machine 16 is not working" -> Offline Status & Escalation Persistence', async () => {
   const mIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
   });
   assert.equal(mIn.status, 200);
   const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
 
   const supIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', identifier: 'sup.floor@tcs-plant.in', password: 'suppassword' }),
+    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', identifier: 'sup.floor@ai-plant.io', password: 'suppassword' }),
   });
   assert.equal(supIn.status, 200);
   const supCookie = supIn.headers.get('set-cookie').split(';')[0];
@@ -629,7 +637,7 @@ test('11. 10-Language Localization Bundle (/fg-i18n-fx.js), Post-Login Switcher 
 
   const mIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
   });
   const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
   const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
@@ -667,13 +675,13 @@ test('12. 6-Role Demo Directory, Supervisor Issue->Specialist Auto-Dispatch, Wor
 
   const supIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', identifier: 'sup.floor@tcs-plant.in', password: 'suppassword' }),
+    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', identifier: 'sup.floor@ai-plant.io', password: 'suppassword' }),
   });
   const supCookie = supIn.headers.get('set-cookie').split(';')[0];
 
   const mIn = await httpJson('/api/auth/signin', {
     method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@tcs-plant.in', password: 'mgrpassword' }),
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
   });
   const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
 
@@ -740,4 +748,89 @@ test('12. 6-Role Demo Directory, Supervisor Issue->Specialist Auto-Dispatch, Wor
   });
   assert.equal(chatHyd.status, 201);
   assert.equal(chatHyd.body.queryRecord.createdDispatches[0].assignedWorkerId, 'EMP-129');
+});
+
+test('13. Zero TCS/Tata Branding, Static Layer Isolation, and Role Broadcast to Newly Signed-Up Electrician Engineer', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
+  });
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const supIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', identifier: 'sup.floor@ai-plant.io', password: 'suppassword' }),
+  });
+  const supCookie = supIn.headers.get('set-cookie').split(';')[0];
+
+  // Confirm auth.html & factoryguard.html strip TCS/Tata branding and keep layered bg/fg containers
+  const authHtml = await fetch(`${baseUrl}/signup`).then((r) => r.text());
+  assert.equal(/\btcs\b/i.test(authHtml), false, 'auth.html should not contain TCS branding');
+  assert.equal(/\btata\b/i.test(authHtml), false, 'auth.html should not contain Tata branding');
+  assert.ok(authHtml.includes('id="auth-bg-layer"'));
+  assert.ok(authHtml.includes('id="auth-foreground-shell"'));
+  assert.ok(authHtml.includes('showDemoWorkers = false'));
+
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
+  assert.equal(/\btcs\b/i.test(dashHtml), false, 'factoryguard.html should not contain TCS branding');
+  assert.equal(/\btata\b/i.test(dashHtml), false, 'factoryguard.html should not contain Tata branding');
+  assert.ok(dashHtml.includes('AI INVENTORY // SMART PLANT A'));
+  assert.ok(dashHtml.includes('id="fg-bg-layer"'));
+  assert.ok(dashHtml.includes('id="fg-foreground-shell"'));
+  assert.ok(dashHtml.includes('id="stock-search-input"'));
+  assert.ok(dashHtml.includes('NVDA'));
+
+  // Supervisor requests "I need an electrician at M-16" via AI Ops Chatbot
+  const chatElec = await httpJson('/api/supervisor/chat', {
+    method: 'POST',
+    headers: { Cookie: supCookie },
+    body: JSON.stringify({ message: 'I need an electrician at M-16' }),
+  });
+  assert.equal(chatElec.status, 201);
+  assert.equal(chatElec.body.queryRecord.analysis.targetRoleKey, 'electrician_engineer');
+  assert.ok(chatElec.body.queryRecord.createdRoleNotifications.length >= 1);
+  const roleNotif = chatElec.body.queryRecord.createdRoleNotifications[0];
+  assert.equal(roleNotif.targetRole, 'electrician_engineer');
+  assert.equal(roleNotif.machineId, 'M-16');
+  assert.ok(roleNotif.actionText.includes('M-16'));
+
+  // Brand-new Electrician Engineer creates account AFTER the chatbot message was sent
+  const newElecUp = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({
+      role: 'worker',
+      employeeId: 'EMP-916',
+      factoryCode: '988573',
+      skill: 'Electrician',
+      shift: 'Day',
+      password: 'elecpass123',
+      fullName: 'Kiran Electrician',
+    }),
+  });
+  assert.equal(newElecUp.status, 201);
+  const newElecCookie = newElecUp.headers.get('set-cookie').split(';')[0];
+
+  // Newly created Electrician Engineer immediately sees the pending M-16 alert AND dispatch
+  const newElecState = await httpJson('/api/state', { headers: { Cookie: newElecCookie } });
+  assert.equal(newElecState.body.workerView.roleKey, 'electrician_engineer');
+  assert.ok(
+    newElecState.body.workerView.notifications.some(
+      (n) => n.targetRole === 'electrician_engineer' && n.machineId === 'M-16'
+    ),
+    'Newly registered Electrician account must immediately see pending electrician_engineer notifications'
+  );
+  const elecDispatch = newElecState.body.workerView.dispatches.find(
+    (d) => d.targetRole === 'electrician_engineer' && d.machineId === 'M-16'
+  );
+  assert.ok(elecDispatch, 'Newly registered Electrician should receive actionable role dispatch');
+
+  // New Electrician accepts the dispatch in real time
+  const accElec = await httpJson(`/api/dispatches/${elecDispatch.dispatchId}/respond`, {
+    method: 'POST',
+    headers: { Cookie: newElecCookie },
+    body: JSON.stringify({ decision: 'accept' }),
+  });
+  assert.equal(accElec.status, 200);
+  assert.equal(accElec.body.dispatch.status, 'Accepted / In Progress');
+  assert.equal(accElec.body.dispatch.assignedWorkerId, 'EMP-916');
 });

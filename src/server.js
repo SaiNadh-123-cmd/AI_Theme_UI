@@ -5,7 +5,7 @@ const express = require('express');
 const { StorageManager, verifyPassword, DEMO_SPECIALIST_WORKERS } = require('./store');
 const { CSV_TEMPLATE, parseCsvDataset, serializeValidatedCsv } = require('./engines/csvParser');
 const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./engines/riskEngine');
-const { generateExplanation, fetchTataLiveDemandRate } = require('./engines/aiEngine');
+const { generateExplanation, fetchAiLiveDemandRate, normalizeRoleKey } = require('./engines/aiEngine');
 const {
   executeAutonomousIncidentDecision,
   checkExpiredIncidentSlas,
@@ -616,12 +616,25 @@ app.get('/api/state', requireAuth, async (req, res) => {
       };
 
     const assignedMachine = (state.machines || []).find((m) => m.id === workerProfile.assignedMachineId) || null;
-    const workerNotifications = (state.notifications || []).filter(
-      (n) =>
-        n.factoryCode === factoryCode &&
-        ((n.targetEmployeeIds && n.targetEmployeeIds.includes(workerProfile.employeeId)) ||
-          (n.broadcastSkill && n.broadcastSkill === workerProfile.skill))
-    );
+    const workerRoleKey = normalizeRoleKey(workerProfile.skill);
+    const matchesWorkerRole = (item) => {
+      if (item.targetEmployeeIds && item.targetEmployeeIds.some((id) => String(id).toLowerCase() === String(workerProfile.employeeId || '').toLowerCase())) {
+        return true;
+      }
+      if (item.targetRole && item.targetRole === workerRoleKey) return true;
+      const skillKey = item.broadcastSkill || item.targetSkill;
+      if (skillKey && normalizeRoleKey(skillKey) === workerRoleKey) return true;
+      return false;
+    };
+
+    const roleNotifs = (state.roleNotifications || []).filter((n) => n.factoryCode === factoryCode && matchesWorkerRole(n));
+    const directAndRoleNotifs = (state.notifications || []).filter((n) => n.factoryCode === factoryCode && matchesWorkerRole(n));
+    const seenNotifIds = new Set();
+    const workerNotifications = [...roleNotifs, ...directAndRoleNotifs].filter((n) => {
+      if (seenNotifIds.has(n.notificationId)) return false;
+      seenNotifIds.add(n.notificationId);
+      return true;
+    });
 
     const assignedActions = (state.actions || []).filter(
       (a) =>
@@ -630,12 +643,22 @@ app.get('/api/state', requireAuth, async (req, res) => {
         a.actionId === workerProfile.assignedTaskId
     );
 
+    const matchingDispatches = (state.workerDispatches || []).filter(
+      (d) =>
+        String(d.assignedWorkerId || '').toLowerCase() === String(workerProfile.employeeId || '').toLowerCase() ||
+        (d.broadcastToRole &&
+          d.status === 'Pending' &&
+          d.targetRole === workerRoleKey &&
+          !(d.declinedByIds || []).some((id) => String(id).toLowerCase() === String(workerProfile.employeeId || '').toLowerCase()))
+    );
+
     return res.json({
       user: sanitizeUser(req.user),
       storage: store.getStatus(),
       factory: { factoryCode: state.factoryCode, factoryName: state.factoryName, location: state.location },
       workerView: {
         profile: workerProfile,
+        roleKey: workerRoleKey,
         assignedMachine,
         activeShift: state.activeShift || 'Day',
         nextMachineNumber: Math.max(20, ...(state.machines || []).map((m, idx) => Number(m.machineNumber || idx + 1))) + 1,
@@ -660,9 +683,8 @@ app.get('/api/state', requireAuth, async (req, res) => {
         ],
         assignedTasks: assignedActions,
         notifications: workerNotifications,
-        dispatches: (state.workerDispatches || []).filter(
-          (d) => d.assignedWorkerId.toLowerCase() === String(workerProfile.employeeId || '').toLowerCase()
-        ),
+        roleNotifications: roleNotifs,
+        dispatches: matchingDispatches,
         activeRequests: (state.workforceRequests || []).filter((wr) =>
           wr.eligibleEmployeeIds.includes(workerProfile.employeeId)
         ),
@@ -725,12 +747,13 @@ app.get('/api/state', requireAuth, async (req, res) => {
       offShiftExtraCount,
       machineWorkerMap,
     },
-    tataLiveDemand: state.tataLiveDemand || null,
+    liveDemandRate: state.liveDemandRate || null,
     technicianQueries: state.technicianQueries || [],
     teamRoster: await store.listPersonnelRoster(factoryCode, state),
     latestPredictionReport: state.latestPredictionReport || null,
     machineIncidents: state.machineIncidents || [],
     managerNotifications: state.managerNotifications || [],
+    roleNotifications: state.roleNotifications || [],
     liveDemand: state.liveDemand || [],
     workforceRequests: state.workforceRequests,
     notifications: state.notifications,
@@ -1624,20 +1647,20 @@ app.post('/api/demand/update', requireAuth, requireRole('manager', 'supervisor')
 });
 
 // =========================================================================
-// LIVE TATA DEMAND API FEED (.ENV AI KEY + TELEMETRY)
+// AI LIVE DEMAND API FEED (.ENV AI KEY + TELEMETRY)
 // =========================================================================
-app.get('/api/demand/tata-live', requireAuth, async (req, res) => {
+app.get('/api/demand/live', requireAuth, async (req, res) => {
   const state = await store.getFactoryState(req.user.factory_code);
-  const refreshed = await fetchTataLiveDemandRate(state);
-  state.tataLiveDemand = refreshed;
+  const refreshed = await fetchAiLiveDemandRate(state);
+  state.liveDemandRate = refreshed;
   await store.saveFactoryState(req.user.factory_code, state);
   res.json(refreshed);
 });
 
-app.post('/api/demand/tata-live/refresh', requireAuth, async (req, res) => {
+app.post('/api/demand/live/refresh', requireAuth, async (req, res) => {
   const state = await store.getFactoryState(req.user.factory_code);
-  const refreshed = await fetchTataLiveDemandRate(state);
-  state.tataLiveDemand = refreshed;
+  const refreshed = await fetchAiLiveDemandRate(state);
+  state.liveDemandRate = refreshed;
   await store.saveFactoryState(req.user.factory_code, state);
   res.json(refreshed);
 });
@@ -1675,7 +1698,7 @@ app.post('/api/technician/query', requireAuth, async (req, res) => {
     ok: true,
     queryRecord,
     totalMachines: state.machines.length,
-    tataLiveDemand: state.tataLiveDemand,
+    liveDemandRate: state.liveDemandRate,
   });
 });
 
@@ -1720,7 +1743,7 @@ app.post('/api/supervisor/chat', requireAuth, requireRole('supervisor', 'manager
     ok: true,
     queryRecord,
     totalMachines: state.machines.length,
-    tataLiveDemand: state.tataLiveDemand,
+    liveDemandRate: state.liveDemandRate,
   });
 });
 
@@ -1806,27 +1829,101 @@ app.get('/api/weather/ambient', requireAuth, async (req, res) => {
 });
 
 // =========================================================================
-// REAL-TIME COMPANY STOCK & DEMAND CONTEXT WIDGET API
+// REAL-TIME TOP 10 GLOBAL COMPANIES + SEARCHABLE MARKET & SUPPLY/DEMAND API
 // =========================================================================
-const STOCK_BASELINES = {
-  'TATAMOTORS.NS': { symbol: 'TATAMOTORS.NS', shortTicker: 'TATAMOTORS', companyName: 'Tata Motors Ltd.', currency: 'INR', basePrice: 786.4, changePct: 1.42 },
-  'TCS.NS':        { symbol: 'TCS.NS',        shortTicker: 'TCS',        companyName: 'Tata Consultancy Services', currency: 'INR', basePrice: 4185.2, changePct: 0.86 },
-  'TATASTEEL.NS':  { symbol: 'TATASTEEL.NS',  shortTicker: 'TATASTEEL',  companyName: 'Tata Steel Ltd.', currency: 'INR', basePrice: 148.75, changePct: -0.44 },
-  TSLA:            { symbol: 'TSLA',          shortTicker: 'TSLA',       companyName: 'Tesla, Inc.', currency: 'USD', basePrice: 364.2, changePct: 2.15 },
-};
+const TOP_10_STOCKS = [
+  { symbol: 'AAPL',  shortTicker: 'AAPL',  companyName: 'Apple Inc.',                 currency: 'USD', basePrice: 228.50, changePct:  1.24, demandBias: 62, supplyBias: 58 },
+  { symbol: 'MSFT',  shortTicker: 'MSFT',  companyName: 'Microsoft Corp.',            currency: 'USD', basePrice: 436.80, changePct:  0.92, demandBias: 58, supplyBias: 55 },
+  { symbol: 'NVDA',  shortTicker: 'NVDA',  companyName: 'NVIDIA Corp.',               currency: 'USD', basePrice: 138.60, changePct:  2.85, demandBias: 74, supplyBias: 61 },
+  { symbol: 'AMZN',  shortTicker: 'AMZN',  companyName: 'Amazon.com, Inc.',           currency: 'USD', basePrice: 218.40, changePct:  1.15, demandBias: 65, supplyBias: 62 },
+  { symbol: 'GOOGL', shortTicker: 'GOOGL', companyName: 'Alphabet Inc.',              currency: 'USD', basePrice: 189.25, changePct:  0.68, demandBias: 51, supplyBias: 50 },
+  { symbol: 'META',  shortTicker: 'META',  companyName: 'Meta Platforms, Inc.',       currency: 'USD', basePrice: 598.10, changePct: -0.42, demandBias: 49, supplyBias: 52 },
+  { symbol: 'TSLA',  shortTicker: 'TSLA',  companyName: 'Tesla, Inc.',                currency: 'USD', basePrice: 364.20, changePct:  2.15, demandBias: 68, supplyBias: 59 },
+  { symbol: 'AVGO',  shortTicker: 'AVGO',  companyName: 'Broadcom Inc.',              currency: 'USD', basePrice: 232.90, changePct:  1.74, demandBias: 60, supplyBias: 56 },
+  { symbol: 'TSM',   shortTicker: 'TSM',   companyName: 'Taiwan Semiconductor',       currency: 'USD', basePrice: 196.40, changePct:  1.38, demandBias: 70, supplyBias: 63 },
+  { symbol: 'LLY',   shortTicker: 'LLY',   companyName: 'Eli Lilly and Co.',          currency: 'USD', basePrice: 792.30, changePct: -0.35, demandBias: 47, supplyBias: 49 },
+];
+
+function deterministicHashPrice(queryStr) {
+  let h = 0;
+  for (let i = 0; i < queryStr.length; i++) h = (h * 31 + queryStr.charCodeAt(i)) % 997;
+  const basePrice = 85 + (h % 420) + ((h % 97) / 100);
+  const changePct = Math.round((((h % 40) - 14) / 10) * 100) / 100;
+  return { basePrice: Math.round(basePrice * 100) / 100, changePct, demandBias: 42 + (h % 32), supplyBias: 40 + ((h * 3) % 30) };
+}
+
+function resolveCompanyEntry(queryOrSym) {
+  const raw = String(queryOrSym || 'AAPL').trim();
+  if (!raw) return TOP_10_STOCKS[0];
+  const upper = raw.toUpperCase();
+  const exact = TOP_10_STOCKS.find(
+    (s) => s.symbol === upper || s.shortTicker === upper || s.companyName.toUpperCase() === upper
+  );
+  if (exact) return exact;
+  const partial = TOP_10_STOCKS.find(
+    (s) => s.symbol.includes(upper) || s.companyName.toUpperCase().includes(upper)
+  );
+  if (partial) return partial;
+  const ticker = upper.replace(/[^A-Z0-9.-]/g, '').slice(0, 12) || 'AAPL';
+  const gen = deterministicHashPrice(raw);
+  return {
+    symbol: ticker,
+    shortTicker: ticker.split('.')[0],
+    companyName: /^[A-Z0-9.-]{1,6}$/.test(raw) ? `${ticker} Corp.` : raw.slice(0, 32),
+    currency: 'USD',
+    ...gen,
+  };
+}
+
+app.get('/api/market/companies', requireAuth, async (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const matches = q
+    ? TOP_10_STOCKS.filter(
+        (c) => c.symbol.toLowerCase().includes(q) || c.companyName.toLowerCase().includes(q)
+      )
+    : TOP_10_STOCKS;
+  res.json({ companies: matches, top10: TOP_10_STOCKS });
+});
 
 app.get('/api/market/stock', requireAuth, async (req, res) => {
-  const rawSym = String(req.query.symbol || 'TATAMOTORS.NS').trim().toUpperCase();
-  const cfg = STOCK_BASELINES[rawSym] || STOCK_BASELINES['TATAMOTORS.NS'];
+  const rawQuery = String(req.query.q || req.query.symbol || 'AAPL').trim();
+  let cfg = resolveCompanyEntry(rawQuery);
   const state = await store.getFactoryState(req.user.factory_code);
-  const demandRate = state.tataLiveDemand?.currentDemandRateUnitsPerHr || 54;
-  const demandSurgePct = state.tataLiveDemand?.surgePct ?? 17.4;
+  const plantDemandRate = state.liveDemandRate?.currentDemandRateUnitsPerHr || 54;
+  const plantDemandSurgePct = state.liveDemandRate?.surgePct ?? 17.4;
+
+  // Compute live plant Supply vs Demand rates blended with company telemetry
+  const onlineMachines = (state.machines || []).filter((m) => m.operationalStatus === 'Online').length;
+  const totalCapUnits = (state.machines || []).filter((m) => m.operationalStatus === 'Online').reduce((s, m) => s + Number(m.capacityUnits || 100), 0);
+  const baseSupplyRate = Math.max(24, Math.round(totalCapUnits / 36));
+  const demandRate = Math.round(((plantDemandRate * 0.55) + (cfg.demandBias * 0.45)) * 10) / 10;
+  const supplyRate = Math.round(((baseSupplyRate * 0.55) + (cfg.supplyBias * 0.45)) * 10) / 10;
+  const supplyTrendPct = Math.round(((onlineMachines - 18) * 1.4 + (cfg.changePct * 0.45)) * 10) / 10;
 
   try {
+    // If custom query is not in Top 10, try Yahoo Finance search first to resolve exact ticker
+    const inTop10 = TOP_10_STOCKS.some((s) => s.symbol === cfg.symbol);
+    if (!inTop10 && rawQuery.length >= 2) {
+      const searchUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(rawQuery)}&quotesCount=3&newsCount=0`;
+      const sr = await fetch(searchUrl, { headers: { 'User-Agent': 'FactoryGuard-AI/1.0' }, signal: AbortSignal.timeout(1800) });
+      if (sr.ok) {
+        const sJson = await sr.json();
+        const firstQuote = (sJson?.quotes || []).find((qt) => qt.symbol && qt.quoteType !== 'OPTION');
+        if (firstQuote?.symbol) {
+          cfg = {
+            ...cfg,
+            symbol: String(firstQuote.symbol).toUpperCase(),
+            shortTicker: String(firstQuote.symbol).toUpperCase().split('.')[0],
+            companyName: String(firstQuote.shortname || firstQuote.longname || firstQuote.symbol),
+          };
+        }
+      }
+    }
+
     const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(cfg.symbol)}?range=1d&interval=5m`;
     const r = await fetch(yahooUrl, {
       headers: { 'User-Agent': 'FactoryGuard-AI/1.0' },
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(2200),
     });
     if (r.ok) {
       const json = await r.json();
@@ -1839,13 +1936,16 @@ app.get('/api/market/stock', requireAuth, async (req, res) => {
         return res.json({
           symbol: cfg.symbol,
           shortTicker: cfg.shortTicker,
-          companyName: cfg.companyName,
+          companyName: meta.longName || meta.shortName || cfg.companyName,
           currency: meta.currency || cfg.currency,
           price: Math.round(price * 100) / 100,
           changePct: pct,
           trendPoints: closes.length >= 4 ? closes : [price * 0.992, price * 0.995, price * 0.998, price],
           demandRateUnitsPerHr: demandRate,
-          demandSurgePct,
+          demandSurgePct: plantDemandSurgePct,
+          supplyRateUnitsPerHr: supplyRate,
+          supplyTrendPct,
+          top10: TOP_10_STOCKS.map((s) => ({ symbol: s.symbol, companyName: s.companyName })),
           feedMode: 'Live Market Feed',
           isSimulated: false,
           updatedAt: new Date().toISOString(),
@@ -1854,7 +1954,7 @@ app.get('/api/market/stock', requireAuth, async (req, res) => {
     }
   } catch (_) {}
 
-  // Smooth realistic live-updating fallback clearly labeled "Simulated Live Feed"
+  // Smooth deterministic live-updating fallback clearly labeled "Simulated Live Feed"
   const t = Date.now() / 6000;
   const wave = Math.sin(t) * 0.0045 + Math.cos(t * 0.43) * 0.0025;
   const price = Math.round(cfg.basePrice * (1 + wave) * 100) / 100;
@@ -1873,7 +1973,10 @@ app.get('/api/market/stock', requireAuth, async (req, res) => {
     changePct,
     trendPoints,
     demandRateUnitsPerHr: demandRate,
-    demandSurgePct,
+    demandSurgePct: plantDemandSurgePct,
+    supplyRateUnitsPerHr: supplyRate,
+    supplyTrendPct,
+    top10: TOP_10_STOCKS.map((s) => ({ symbol: s.symbol, companyName: s.companyName })),
     feedMode: 'Simulated Live Feed',
     isSimulated: true,
     updatedAt: new Date().toISOString(),
@@ -1995,20 +2098,29 @@ app.post('/api/dispatches/:id/respond', requireAuth, async (req, res) => {
   const dispatch = state.workerDispatches.find((d) => d.dispatchId === dispatchId);
   if (!dispatch) return res.status(404).json({ error: `Dispatch ${dispatchId} not found.` });
 
-  if (
-    req.user.role === 'worker' &&
-    String(dispatch.assignedWorkerId || '').toLowerCase() !== String(req.user.employee_id || '').toLowerCase()
-  ) {
-    return res.status(403).json({ error: 'Workers may only respond to dispatches assigned to their own Employee ID.' });
+  const requesterEmpId = req.user.employee_id || null;
+  const requesterWorkerRec = requesterEmpId
+    ? (state.workers || []).find((w) => w.employeeId.toLowerCase() === String(requesterEmpId).toLowerCase())
+    : null;
+  const requesterRoleKey = normalizeRoleKey(requesterWorkerRec?.skill || (req.user.skills && req.user.skills[0]) || '');
+  const isAssignedDirectly = requesterEmpId && String(dispatch.assignedWorkerId || '').toLowerCase() === String(requesterEmpId).toLowerCase();
+  const isMatchingRoleBroadcast = Boolean(dispatch.broadcastToRole && dispatch.status === 'Pending' && dispatch.targetRole === requesterRoleKey);
+
+  if (req.user.role === 'worker' && !isAssignedDirectly && !isMatchingRoleBroadcast) {
+    return res.status(403).json({ error: 'Workers may only respond to dispatches matching their Employee ID or specialist role.' });
   }
 
   const now = new Date().toISOString();
   const actorLabel = `${req.user.full_name} (${req.user.employee_id || req.user.email || req.user.role})`;
+  const activeWorkerId = req.user.role === 'worker' ? requesterEmpId : dispatch.assignedWorkerId;
+  const activeWorkerName = req.user.role === 'worker' ? req.user.full_name : dispatch.assignedWorkerName;
   const workerRec = (state.workers || []).find(
-    (w) => w.employeeId.toLowerCase() === String(dispatch.assignedWorkerId || '').toLowerCase()
+    (w) => w.employeeId.toLowerCase() === String(activeWorkerId || '').toLowerCase()
   );
 
   if (decisionRaw === 'accept') {
+    dispatch.assignedWorkerId = activeWorkerId || dispatch.assignedWorkerId;
+    dispatch.assignedWorkerName = activeWorkerName || dispatch.assignedWorkerName;
     dispatch.status = 'Accepted / In Progress';
     dispatch.acceptedAt = now;
     dispatch.updatedAt = now;
@@ -2021,11 +2133,17 @@ app.post('/api/dispatches/:id/respond', requireAuth, async (req, res) => {
     const machine = (state.machines || []).find((m) => m.id === dispatch.machineId);
     if (machine) {
       if (!Array.isArray(machine.assignedMembers)) machine.assignedMembers = [];
-      if (!machine.assignedMembers.includes(dispatch.assignedWorkerId)) {
+      if (dispatch.assignedWorkerId && !machine.assignedMembers.includes(dispatch.assignedWorkerId)) {
         machine.assignedMembers.push(dispatch.assignedWorkerId);
       }
       machine.updatedAt = now;
     }
+    (state.roleNotifications || []).forEach((rn) => {
+      if (rn.machineId === dispatch.machineId && rn.targetRole === dispatch.targetRole && rn.status === 'Pending') {
+        rn.status = 'Accepted';
+        rn.acceptedBy = actorLabel;
+      }
+    });
     dispatch.history = Array.isArray(dispatch.history) ? dispatch.history : [];
     dispatch.history.push({
       status: 'Accepted / In Progress',
@@ -2054,7 +2172,7 @@ app.post('/api/dispatches/:id/respond', requireAuth, async (req, res) => {
     dispatch.status = 'Declined';
     dispatch.declineReason = cleanReason;
     dispatch.updatedAt = now;
-    dispatch.declinedByIds = [...new Set([...(dispatch.declinedByIds || []), dispatch.assignedWorkerId])];
+    dispatch.declinedByIds = [...new Set([...(dispatch.declinedByIds || []), activeWorkerId || dispatch.assignedWorkerId].filter(Boolean))];
     dispatch.history = Array.isArray(dispatch.history) ? dispatch.history : [];
     dispatch.history.push({
       status: 'Declined',

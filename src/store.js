@@ -1,6 +1,6 @@
 /**
- * Unified Persistent Store for FactoryGuard AI (TCS Inventory)
- * Supports dedicated PostgreSQL DB (factoryguard_tcs_db) when PGPASSWORD is set,
+ * Unified Persistent Store for FactoryGuard AI (AI Inventory)
+ * Supports dedicated PostgreSQL DB (factoryguard_ai_db) when PGPASSWORD is set,
  * and automatic persistent JSON file storage (data/factoryguard_db.json) otherwise.
  */
 const fs = require('fs');
@@ -94,14 +94,14 @@ function createInitialFactoryState(factoryCode) {
   const isPrimary = factoryCode === (process.env.FACTORY_CODE || '988573');
   return {
     factoryCode,
-    factoryName: isPrimary ? 'TCS Inventory Smart Plant A' : 'TCS Inventory Aux Plant B',
+    factoryName: isPrimary ? 'AI INVENTORY // SMART PLANT A' : 'AI INVENTORY // AUX PLANT B',
     location: isPrimary ? 'Pune Industrial Corridor' : 'Chennai Tech Park',
     thresholds: { ...DEFAULT_THRESHOLDS },
     activeScenario: null,
     referenceTimeIso: '2026-12-15T12:00:00+05:30',
     customers: isPrimary
       ? [
-          { customerId: 'CUST-01', companyName: 'Tata Motors EV Powertrain', tier: 'Tier-1', region: 'Pune', contractValueUsd: 480000, slaPriority: 'Tier-1', historicalOnTimePct: 96.2 },
+          { customerId: 'CUST-01', companyName: 'Apex Mobility Powertrain', tier: 'Tier-1', region: 'Pune', contractValueUsd: 480000, slaPriority: 'Tier-1', historicalOnTimePct: 96.2 },
           { customerId: 'CUST-02', companyName: 'Bharat Heavy Electricals', tier: 'Enterprise', region: 'Hyderabad', contractValueUsd: 320000, slaPriority: 'Tier-1', historicalOnTimePct: 93.8 },
           { customerId: 'CUST-03', companyName: 'Mahindra Aero Structures', tier: 'Tier-1', region: 'Bengaluru', contractValueUsd: 275000, slaPriority: 'Tier-2', historicalOnTimePct: 97.4 },
           { customerId: 'CUST-04', companyName: 'Larsen Precision Systems', tier: 'Enterprise', region: 'Mumbai', contractValueUsd: 190000, slaPriority: 'Tier-2', historicalOnTimePct: 91.5 },
@@ -238,26 +238,27 @@ function createInitialFactoryState(factoryCode) {
     uploadedDatasetMeta: null,
     machineIncidents: [],
     workerDispatches: [],
+    roleNotifications: [],
     managerNotifications: [],
     technicianQueries: [],
     teamRoster: [],
     latestPredictionReport: null,
-    tataLiveDemand: {
-      customer: 'Tata Motors / TCS Inventory Demand Feed',
-      ticker: 'TATA-EV-OPS',
+    liveDemandRate: {
+      customer: 'AI Inventory Demand Feed',
+      ticker: 'AI-OPS-DEMAND',
       currentDemandRateUnitsPerHr: isPrimary ? 54 : 18,
       baselineRateUnitsPerHr: isPrimary ? 46 : 16,
       surgePct: isPrimary ? 17.4 : 12.5,
       forecastNextShiftUnits: isPrimary ? 432 : 144,
-      signal: isPrimary ? 'Elevated EV Powertrain Pull' : 'Steady Component Pull',
+      signal: isPrimary ? 'Elevated Enterprise Powertrain Pull' : 'Steady Component Pull',
       apiSource: 'Server API Feed (.env AI Key + Telemetry)',
       isAiGenerated: false,
       lastPolledAt: '2026-12-15T12:00:00+05:30',
     },
     liveDemand: isPrimary
       ? [
-          { orderId: 'ORD-4082', customerName: 'Tata Motors EV Powertrain', productName: 'EV Traction Rotor Core', baselineDemandUnits: 100, currentDemandUnits: 100, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:30:00+05:30', history: [] },
-          { orderId: 'ORD-1001', customerName: 'Tata Motors EV Powertrain', productName: 'EV Stator Housing Batch', baselineDemandUnits: 80, currentDemandUnits: 80, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
+          { orderId: 'ORD-4082', customerName: 'Apex Mobility Powertrain', productName: 'EV Traction Rotor Core', baselineDemandUnits: 100, currentDemandUnits: 100, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:30:00+05:30', history: [] },
+          { orderId: 'ORD-1001', customerName: 'Apex Mobility Powertrain', productName: 'EV Stator Housing Batch', baselineDemandUnits: 80, currentDemandUnits: 80, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
           { orderId: 'ORD-1002', customerName: 'Bharat Heavy Electricals', productName: 'High-Torque Busbar Assembly', baselineDemandUnits: 120, currentDemandUnits: 120, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
           { orderId: 'ORD-1003', customerName: 'Mahindra Aero Structures', productName: 'Aero Bracket Forging', baselineDemandUnits: 100, currentDemandUnits: 100, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
           { orderId: 'ORD-1004', customerName: 'Larsen Precision Systems', productName: 'Switchgear Enclosure Frame', baselineDemandUnits: 80, currentDemandUnits: 80, deltaPct: 0, lastUpdatedAt: '2026-12-15T11:00:00+05:30', history: [] },
@@ -295,8 +296,8 @@ function createInitialDb() {
   const primaryFactory = process.env.FACTORY_CODE || '988573';
   return {
     factories: {
-      [primaryFactory]: { factoryCode: primaryFactory, name: 'TCS Inventory Smart Plant A', location: 'Pune Industrial Corridor' },
-      '774411': { factoryCode: '774411', name: 'TCS Inventory Aux Plant B', location: 'Chennai Tech Park' },
+      [primaryFactory]: { factoryCode: primaryFactory, name: 'AI INVENTORY // SMART PLANT A', location: 'Pune Industrial Corridor' },
+      '774411': { factoryCode: '774411', name: 'AI INVENTORY // AUX PLANT B', location: 'Chennai Tech Park' },
     },
     users: [],
     sessions: [],
@@ -330,7 +331,7 @@ class StorageManager {
             port: Number(process.env.PGPORT || 5432),
             user: process.env.PGUSER || 'postgres',
             password: process.env.PGPASSWORD,
-            database: process.env.PGDATABASE || 'factoryguard_tcs_db',
+            database: process.env.PGDATABASE || 'factoryguard_ai_db',
           };
       const pool = new Pool(poolConfig);
       try {
@@ -338,7 +339,7 @@ class StorageManager {
         await this._ensurePostgresSchema(pool);
         this.pool = pool;
         this.mode = 'postgres';
-        console.log(`Storage connected to PostgreSQL DB: ${connStr ? 'DATABASE_URL' : process.env.PGDATABASE || 'factoryguard_tcs_db'}`);
+        console.log(`Storage connected to PostgreSQL DB: ${connStr ? 'DATABASE_URL' : process.env.PGDATABASE || 'factoryguard_ai_db'}`);
         return;
       } catch (err) {
         console.warn(`PostgreSQL unavailable (${err.message}); falling back to JSON store.`);
@@ -405,8 +406,8 @@ class StorageManager {
     }
     const primaryFactory = process.env.FACTORY_CODE || '988573';
     for (const [code, name, loc] of [
-      [primaryFactory, 'TCS Inventory Smart Plant A', 'Pune Industrial Corridor'],
-      ['774411', 'TCS Inventory Aux Plant B', 'Chennai Tech Park'],
+      [primaryFactory, 'AI INVENTORY // SMART PLANT A', 'Pune Industrial Corridor'],
+      ['774411', 'AI INVENTORY // AUX PLANT B', 'Chennai Tech Park'],
     ]) {
       await pool.query(
         `INSERT INTO factories (factory_code, name, location) VALUES ($1, $2, $3) ON CONFLICT (factory_code) DO NOTHING`,
@@ -468,7 +469,7 @@ class StorageManager {
         this.mode === 'postgres'
           ? process.env.DATABASE_URL || process.env.POSTGRES_URL
             ? 'Cloud PostgreSQL (DATABASE_URL)'
-            : process.env.PGDATABASE || 'factoryguard_tcs_db'
+            : process.env.PGDATABASE || 'factoryguard_ai_db'
           : IS_SERVERLESS
             ? '/tmp/factoryguard_db.json (configure DATABASE_URL on Vercel for permanent persistence)'
             : 'data/factoryguard_db.json',
@@ -767,18 +768,29 @@ class StorageManager {
   }
 
   async getFactoryState(factoryCode) {
+    let state;
     if (this.mode === 'postgres') {
       const res = await this.pool.query('SELECT state_json FROM operational_state WHERE factory_code = $1', [factoryCode]);
-      if (res.rowCount > 0) return res.rows[0].state_json;
-      const fresh = createInitialFactoryState(factoryCode);
-      await this.saveFactoryState(factoryCode, fresh);
-      return fresh;
+      if (res.rowCount > 0) {
+        state = res.rows[0].state_json;
+      } else {
+        state = createInitialFactoryState(factoryCode);
+        await this.saveFactoryState(factoryCode, state);
+      }
+    } else {
+      if (!this.memDb.factoryStates[factoryCode]) {
+        this.memDb.factoryStates[factoryCode] = createInitialFactoryState(factoryCode);
+        this._saveFileDb();
+      }
+      state = this.memDb.factoryStates[factoryCode];
     }
-    if (!this.memDb.factoryStates[factoryCode]) {
-      this.memDb.factoryStates[factoryCode] = createInitialFactoryState(factoryCode);
-      this._saveFileDb();
+    if (!Array.isArray(state.roleNotifications)) state.roleNotifications = [];
+    if (!Array.isArray(state.workerDispatches)) state.workerDispatches = [];
+    if (!state.liveDemandRate) {
+      state.liveDemandRate = state.tataLiveDemand || createInitialFactoryState(factoryCode).liveDemandRate;
+      delete state.tataLiveDemand;
     }
-    return this.memDb.factoryStates[factoryCode];
+    return state;
   }
 
   async saveFactoryState(factoryCode, stateJson) {

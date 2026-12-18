@@ -149,7 +149,7 @@ async function callConfiguredLlmJson(systemPrompt, payloadObj, forceRetry = fals
 
 async function generateExplanation({ findings, role = 'manager', forceRetry = false }) {
   const systemPrompt = [
-    'You are FactoryGuard AI, an industrial operations explanation assistant for TCS Inventory.',
+    'You are FactoryGuard AI, an industrial operations explanation assistant for AI Inventory.',
     'STRICT RULES:',
     '- Use ONLY the validated operational facts provided in JSON.',
     '- NEVER invent numbers, timestamps, costs, worker availability, material quantities, or mechanical failure diagnoses.',
@@ -225,6 +225,32 @@ const CANONICAL_SPECIALTIES = [
   'Quality Inspector',
 ];
 
+const ROLE_KEY_MAP = {
+  Fabricator: 'fabricator',
+  Electrician: 'electrician_engineer',
+  'Electrician Engineer': 'electrician_engineer',
+  'Mechanical Technician': 'mechanical_technician',
+  'Maintenance Tech': 'mechanical_technician',
+  'Hydraulics Specialist': 'hydraulics_specialist',
+  Welder: 'welder',
+  'Quality Inspector': 'quality_inspector',
+  'QA Inspector': 'quality_inspector',
+};
+
+function normalizeRoleKey(skillOrRole) {
+  const raw = String(skillOrRole || '').trim();
+  if (!raw) return 'worker';
+  if (ROLE_KEY_MAP[raw]) return ROLE_KEY_MAP[raw];
+  const lower = raw.toLowerCase();
+  if (lower.includes('electrician')) return 'electrician_engineer';
+  if (lower.includes('hydraulic')) return 'hydraulics_specialist';
+  if (lower.includes('weld')) return 'welder';
+  if (lower.includes('quality') || lower.includes('qa')) return 'quality_inspector';
+  if (lower.includes('fabricat')) return 'fabricator';
+  if (lower.includes('mechanic') || lower.includes('maint')) return 'mechanical_technician';
+  return lower.replace(/[^a-z0-9]+/g, '_');
+}
+
 function detectRequiredSpecialty(query) {
   const q = String(query || '');
   const lower = q.toLowerCase();
@@ -253,14 +279,26 @@ function extractMachineStatusEvents(query) {
 
   const isFailurePhrase = /(?:not\s+work|isn'?t\s+work|down\b|fail(?:ed|ing)?\b|broken|offline|stopped|fault|issue|problem|jam(?:med)?|halt(?:ed)?|maint(?:enance)?|repair|damage|error|crash|overheat|spark|shut\s*down|out\s+of\s+order|malfunction|escalat|leak|defect|weld)/i.test(lower);
   const isRestorePhrase = /(?:back\s+online|repaired|fixed|resolved|restored|operational\s+again|running\s+again)/i.test(lower) && !/not\s+work/i.test(lower);
+  const detectedSpecialty = detectRequiredSpecialty(q);
+  const isRoleRequest = Boolean(
+    detectedSpecialty &&
+      /(?:\b(?:need|send|dispatch|call|require|assign|request|summon|get|bring|want|alert|notify)\b.*\b(?:electrician|welder|fabricator|hydraulic|inspector|mechanic|technician|engineer|specialist)\b|\b(?:electrician|welder|fabricator|hydraulics\s+specialist|quality\s+inspector|mechanical\s+technician)\b.*\b(?:needed|required|to\s+(?:M-\d+|machine\s*\d+))\b)/i.test(lower)
+  );
 
   const failedMachines = isFailurePhrase && !isRestorePhrase ? refList : [];
+  const requiredSpecialty = (failedMachines.length || isRoleRequest)
+    ? (detectedSpecialty || 'Mechanical Technician')
+    : null;
+
   return {
     failedMachines,
     restoredMachines: isRestorePhrase ? refList : [],
+    requestedMachines: refList,
     isFailurePhrase,
     isRestorePhrase,
-    requiredSpecialty: failedMachines.length ? (detectRequiredSpecialty(q) || 'Mechanical Technician') : null,
+    isRoleRequest: Boolean(isRoleRequest || failedMachines.length > 0),
+    requiredSpecialty,
+    targetRoleKey: requiredSpecialty ? normalizeRoleKey(requiredSpecialty) : null,
   };
 }
 
@@ -295,16 +333,16 @@ function deterministicParseTechnicianQuery(query, nextMachineNumber, defaultSect
   let demandDeltaUnits = 0;
   let demandIncreasePct = 0;
   const pctMatch = lower.match(/(\d+(?:\.\d+)?)\s*%/);
-  const unitMatch = lower.match(/(?:demand|order|tata|volume|load)[^0-9%+-]*([+-]?\d+)\s*(?:units|u\b|pcs|batches)/);
-  if (pctMatch && /(?:demand|tata|order|surge|increas|tomorrow|tommrrow)/i.test(lower)) {
+  const unitMatch = lower.match(/(?:demand|order|enterprise|volume|load)[^0-9%+-]*([+-]?\d+)\s*(?:units|u\b|pcs|batches)/);
+  if (pctMatch && /(?:demand|enterprise|order|surge|increas|tomorrow|tommrrow)/i.test(lower)) {
     demandIncreasePct = Math.min(100, Math.max(1, Number(pctMatch[1])));
   } else if (unitMatch && /(?:increas|surge|up|rise|boost|grow|extra|add)/i.test(lower)) {
     demandDeltaUnits = Math.min(400, Math.max(15, Math.abs(Number(unitMatch[1]))));
   } else {
     const looseUnit = lower.match(/(?:\+|by\s+)(\d+)\s*(?:units|u\b)/);
-    if (looseUnit && /(?:demand|order|tata|increas)/i.test(lower)) {
+    if (looseUnit && /(?:demand|order|enterprise|increas)/i.test(lower)) {
       demandDeltaUnits = Math.min(400, Math.max(15, Number(looseUnit[1])));
-    } else if (/(?:demand\s*(?:increas|incread)|surge|high\s*demand|tata\s*demand|ramp\s*up)/i.test(lower)) {
+    } else if (/(?:demand\s*(?:increas|incread)|surge|high\s*demand|enterprise\s*demand|ramp\s*up)/i.test(lower)) {
       demandIncreasePct = 10;
     }
   }
@@ -352,6 +390,8 @@ function deterministicParseTechnicianQuery(query, nextMachineNumber, defaultSect
     newMachineName: `Adaptive Unit #${nextMachineNumber}`,
     failedMachines: statusEvents.failedMachines,
     restoredMachines: statusEvents.restoredMachines,
+    requestedMachines: statusEvents.requestedMachines,
+    isRoleRequest: statusEvents.isRoleRequest,
     sector,
     processType,
     capacityUnits: 100,
@@ -362,7 +402,12 @@ function deterministicParseTechnicianQuery(query, nextMachineNumber, defaultSect
     notifyOffShift,
     requiredSkills,
     requiredSpecialty: statusEvents.requiredSpecialty,
-    aiActionSummary: summaryParts.length ? `Parsed updates: ${summaryParts.join(', ')}.` : `Logged operational update: "${q}".`,
+    targetRoleKey: statusEvents.targetRoleKey,
+    aiActionSummary: summaryParts.length
+      ? `Parsed updates: ${summaryParts.join(', ')}.`
+      : statusEvents.requiredSpecialty
+        ? `Dispatched role-based alert to ${statusEvents.requiredSpecialty} (${statusEvents.targetRoleKey}).`
+        : `Logged operational update: "${q}".`,
     managerBrief: `Operations chat update: ${q}`,
     workerBrief: statusEvents.failedMachines.length
       ? `Machine ${statusEvents.failedMachines.join(', ')} placed Offline / Maintenance Required; Manager escalated.`
@@ -373,7 +418,7 @@ function deterministicParseTechnicianQuery(query, nextMachineNumber, defaultSect
 async function analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, senderRole = 'worker', senderSector = null }) {
   const statusEvents = extractMachineStatusEvents(query);
   const systemPrompt = [
-    'You are FactoryGuard AI Operations Coordinator for TCS Inventory (Manager, Supervisor, and Technician automation).',
+    'You are FactoryGuard AI Operations Coordinator for AI Inventory (Manager, Supervisor, and Technician automation).',
     `Analyze this ${senderRole} message/command and extract structured factory updates grounded in the provided factory snapshot.`,
     'Rules:',
     `- Next sequential machine number MUST start at ${nextMachineNumber} (if existing fleet is 1-20, new machine is 21, then 22, etc.).`,
@@ -407,14 +452,19 @@ async function analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, s
     const mergedFailed = [...new Set([...statusEvents.failedMachines, ...aiFailed])];
     const mergedRestored = [...new Set([...statusEvents.restoredMachines, ...aiRestored])];
     const aiSpecialty = CANONICAL_SPECIALTIES.includes(res.data.requiredSpecialty) ? res.data.requiredSpecialty : null;
-    const resolvedSpecialty = mergedFailed.length ? (aiSpecialty || statusEvents.requiredSpecialty || 'Mechanical Technician') : null;
+    const resolvedSpecialty = (mergedFailed.length || statusEvents.isRoleRequest)
+      ? (aiSpecialty || statusEvents.requiredSpecialty || 'Mechanical Technician')
+      : null;
     return {
       isAiGenerated: true,
       provider: res.provider,
       newMachinesCount: mergedFailed.length ? 0 : Math.min(5, Math.max(0, Math.round(Number(res.data.newMachinesCount || 0)))),
       failedMachines: mergedFailed,
       restoredMachines: mergedRestored,
+      requestedMachines: statusEvents.requestedMachines || [],
+      isRoleRequest: Boolean(statusEvents.isRoleRequest || mergedFailed.length),
       requiredSpecialty: resolvedSpecialty,
+      targetRoleKey: resolvedSpecialty ? normalizeRoleKey(resolvedSpecialty) : null,
       newMachineName: String(res.data.newMachineName || `Smart Production Unit #${nextMachineNumber}`),
       sector: String(res.data.sector || senderSector || 'Sector A — Fabrication'),
       processType: ['CNC-5Axis', 'Press-Form', 'Weld-Frame', 'Assembly-QA'].includes(res.data.processType)
@@ -435,25 +485,25 @@ async function analyzeTechnicianQueryWithAi({ query, state, nextMachineNumber, s
   return deterministicParseTechnicianQuery(query, nextMachineNumber, senderSector);
 }
 
-async function fetchTataLiveDemandRate(state) {
-  const tataOrders = (state.liveDemand || []).filter((d) => /tata/i.test(d.customerName || ''));
-  const totalTataUnits = tataOrders.reduce((s, d) => s + Number(d.currentDemandUnits || 0), 0);
+async function fetchAiLiveDemandRate(state) {
+  const priorityOrders = (state.liveDemand || []).filter((d) => /ORD-4082|ORD-1001|apex|powertrain/i.test(`${d.orderId} ${d.customerName || ''}`));
+  const totalPriorityUnits = priorityOrders.reduce((s, d) => s + Number(d.currentDemandUnits || 0), 0);
   const allDemandUnits = (state.liveDemand || []).reduce((s, d) => s + Number(d.currentDemandUnits || 0), 0);
   const onlineMachines = (state.machines || []).filter((m) => m.operationalStatus === 'Online').length;
-  const baselineRate = Math.max(20, Math.round(totalTataUnits / 4));
+  const baselineRate = Math.max(20, Math.round(totalPriorityUnits / 4));
   const activeWorkers = (state.workers || []).filter((w) => w.shift === (state.activeShift || 'Day') && w.availability !== 'Unavailable').length;
 
   const systemPrompt = [
-    'You are the Tata Demand Telemetry & Plant Throughput API Analyzer for TCS Inventory.',
+    'You are the Live Demand Telemetry & Plant Throughput API Analyzer for AI Inventory.',
     'Compute an operational live hourly demand rate assessment strictly grounded in the provided JSON plant metrics.',
     'Never invent external stock prices; analyze current order volume, machine online ratio, and worker shift capacity.',
     'Return ONLY valid JSON with keys: currentDemandRateUnitsPerHr (number), signal (string), supplyReadinessNote (string).',
   ].join('\n');
 
-  const computedFallbackRate = Math.max(24, Math.round((totalTataUnits / 3.2) * (1 + Math.max(0, (onlineMachines - 18) * 0.02))));
+  const computedFallbackRate = Math.max(24, Math.round((totalPriorityUnits / 3.2) * (1 + Math.max(0, (onlineMachines - 18) * 0.02))));
   const res = await callConfiguredLlmJson(systemPrompt, {
-    tataOrders,
-    totalTataUnits,
+    priorityOrders,
+    totalPriorityUnits,
     allDemandUnits,
     onlineMachines,
     totalMachines: (state.machines || []).length,
@@ -468,18 +518,18 @@ async function fetchTataLiveDemandRate(state) {
   const surgePct = baselineRate > 0 ? Math.round(((rate - baselineRate) / baselineRate) * 1000) / 10 : 0;
 
   return {
-    customer: 'Tata Motors EV & TCS Inventory Demand Feed',
-    ticker: 'TATA-EV-OPS',
+    customer: 'AI Inventory Demand Feed',
+    ticker: 'AI-OPS-DEMAND',
     currentDemandRateUnitsPerHr: rate,
     baselineRateUnitsPerHr: baselineRate,
     surgePct,
-    activeTataOrderUnits: totalTataUnits,
+    activePriorityOrderUnits: totalPriorityUnits,
     forecastNextShiftUnits: Math.round(rate * 8),
-    signal: res.ok && res.data?.signal ? String(res.data.signal) : surgePct > 10 ? 'Elevated Tata EV Pull Rate' : 'Nominal Tata Demand Flow',
+    signal: res.ok && res.data?.signal ? String(res.data.signal) : surgePct > 10 ? 'Elevated Enterprise Pull Rate' : 'Nominal Enterprise Demand Flow',
     supplyReadinessNote:
       res.ok && res.data?.supplyReadinessNote
         ? String(res.data.supplyReadinessNote)
-        : `Computed from ${tataOrders.length} active Tata order(s) across ${onlineMachines}/${(state.machines || []).length} online machines.`,
+        : `Computed from ${priorityOrders.length} active Tier-1 order(s) across ${onlineMachines}/${(state.machines || []).length} online machines.`,
     apiSource: res.ok ? `Live AI Telemetry (${res.provider})` : 'Deterministic Demand Telemetry Engine',
     isAiGenerated: Boolean(res.ok),
     lastPolledAt: new Date().toISOString(),
@@ -488,7 +538,7 @@ async function fetchTataLiveDemandRate(state) {
 
 async function generatePredictionDashboardSummary({ metrics, rowsSample, machinesCount }) {
   const systemPrompt = [
-    'You are FactoryGuard AI Predictive Analytics Engine for TCS Inventory.',
+    'You are FactoryGuard AI Predictive Analytics Engine for AI Inventory.',
     'Given validated CSV metrics and fleet capacity, synthesize a clear operational prediction briefing covering:',
     '1) Future Demand Trajectory, 2) Material Supply Increase Required, 3) Additional Workers Required (including off-shift callout), and 4) Machines/Systems at Risk of Failure.',
     'STRICT RULE: Use ONLY provided counts/metrics; never invent sensor readings or probabilities.',
@@ -521,11 +571,12 @@ async function generatePredictionDashboardSummary({ metrics, rowsSample, machine
 
 module.exports = {
   CANONICAL_SPECIALTIES,
+  normalizeRoleKey,
   detectRequiredSpecialty,
   generateExplanation,
   generateAutonomousDecisionNote,
   buildRuleBasedExplanation,
   analyzeTechnicianQueryWithAi,
-  fetchTataLiveDemandRate,
+  fetchAiLiveDemandRate,
   generatePredictionDashboardSummary,
 };

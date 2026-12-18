@@ -5,8 +5,9 @@
 const {
   generateAutonomousDecisionNote,
   analyzeTechnicianQueryWithAi,
-  fetchTataLiveDemandRate,
+  fetchAiLiveDemandRate,
   generatePredictionDashboardSummary,
+  normalizeRoleKey,
 } = require('./aiEngine');
 
 async function executeAutonomousIncidentDecision(state, incident) {
@@ -322,6 +323,7 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
   const createdIncidents = [];
   const createdEscalations = [];
   const createdDispatches = [];
+  const createdRoleNotifications = [];
 
   function findMachineByRef(ref) {
     const clean = String(ref || '').trim().toUpperCase();
@@ -334,10 +336,109 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
     );
   }
 
-  // Handle machine breakdown / "Machine 16 is not working" immediately across all views & escalations
+  function createRoleBroadcastAndDispatch({ machineObj, sectorLabel, specialty, escalationId = null, incidentId = null }) {
+    const targetRole = normalizeRoleKey(specialty);
+    const machineId = machineObj ? machineObj.id : 'PLANT-FLOOR';
+    const machineNum = machineObj ? machineObj.machineNumber : null;
+    const machineName = machineObj ? machineObj.name : (sectorLabel || 'Plant Floor');
+    const location = machineObj ? `${machineObj.sector} (${machineObj.id})` : (sectorLabel || 'Sector A — Fabrication');
+    const orderId = machineObj?.assignedOrderId || 'ORD-4082';
+    const suffix = machineNum || machineId;
+    const actionText = `Action required: Go to ${machineId} (${location}) — ${query}`;
+
+    const roleNotif = {
+      notificationId: `RNT-${Date.now().toString().slice(-5)}-${targetRole}-${suffix}`,
+      factoryCode: state.factoryCode,
+      targetRole,
+      targetSkill: specialty,
+      broadcastSkill: specialty,
+      machineId,
+      location,
+      faultDescription: query,
+      conditionDescription: query,
+      actionText,
+      title: `URGENT ${specialty.toUpperCase()} ALERT (${machineId})`,
+      message: actionText,
+      source: 'SUPERVISOR_ROLE_BROADCAST',
+      requestedBy: `${submittedBy} (${senderRole})`,
+      status: 'Pending',
+      createdAt: now,
+    };
+    state.roleNotifications.unshift(roleNotif);
+    createdRoleNotifications.push(roleNotif);
+
+    const specialist = findSpecialistWorkerForDispatch(state, specialty, []);
+    const dispatchId = `DSP-${Date.now().toString().slice(-5)}-${suffix}`;
+    const dispatch = {
+      dispatchId,
+      factoryCode: state.factoryCode,
+      machineId,
+      machineNumber: machineNum,
+      machineName,
+      sector: location,
+      orderId,
+      requiredSpecialty: specialty,
+      targetRole,
+      broadcastToRole: true,
+      assignedWorkerId: specialist ? specialist.employeeId : null,
+      assignedWorkerName: specialist ? specialist.fullName : `Any ${specialty}`,
+      assignedWorkerSkill: specialty,
+      issueSummary: query,
+      promptMessage: actionText,
+      status: 'Pending',
+      reportedBy: `${submittedBy} (${senderRole})`,
+      escalationId,
+      incidentId,
+      declineReason: null,
+      declinedByIds: [],
+      createdAt: now,
+      updatedAt: now,
+      history: [{
+        status: 'Pending',
+        actor: `${submittedBy} (${senderRole})`,
+        at: now,
+        note: specialist
+          ? `Auto-dispatched ${specialty} (${targetRole}) -> primary ${specialist.fullName} (${specialist.employeeId}) + all matching role accounts for ${machineId}.`
+          : `Role broadcast (${targetRole}) sent to all ${specialty} accounts for ${machineId}.`,
+      }],
+    };
+    state.workerDispatches.unshift(dispatch);
+    createdDispatches.push(dispatch);
+
+    state.notifications.unshift({
+      notificationId: `NTF-DSP-${Date.now().toString().slice(-4)}-${targetRole}`,
+      factoryCode: state.factoryCode,
+      targetRole,
+      broadcastSkill: specialty,
+      targetEmployeeIds: specialist ? [specialist.employeeId] : [],
+      dispatchId,
+      machineId,
+      location,
+      title: `URGENT DISPATCH: ${machineId} (${specialty})`,
+      message: actionText,
+      source: 'SPECIALIST_WORKER_DISPATCH',
+      createdAt: now,
+    });
+
+    state.managerNotifications.unshift({
+      id: `MNF-DSP-${Date.now().toString().slice(-5)}-${targetRole}`,
+      type: 'WORKER_DISPATCH_SENT',
+      severity: 'High',
+      dispatchId,
+      machineId,
+      targetRole,
+      title: `Role Alert Broadcast: ${specialty} (${targetRole}) -> ${machineId}`,
+      message: `${submittedBy} (${senderRole}) requested ${specialty} for ${machineId} (${location}): "${query}". All ${specialty} accounts notified.`,
+      verified: false,
+      createdAt: now,
+    });
+  }
+
+  // Handle machine breakdown / "Machine 16 is not working" & Role Broadcasts immediately across all views
   if (!Array.isArray(state.machineIncidents)) state.machineIncidents = [];
   if (!Array.isArray(state.escalations)) state.escalations = [];
   if (!Array.isArray(state.workerDispatches)) state.workerDispatches = [];
+  if (!Array.isArray(state.roleNotifications)) state.roleNotifications = [];
   if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
   if (!Array.isArray(state.notifications)) state.notifications = [];
 
@@ -419,63 +520,26 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
     });
 
     const specialty = analysis.requiredSpecialty || 'Mechanical Technician';
-    const specialist = findSpecialistWorkerForDispatch(state, specialty, []);
-    if (specialist) {
-      const dispatchId = `DSP-${Date.now().toString().slice(-5)}-${m.machineNumber || m.id}`;
-      const dispatch = {
-        dispatchId,
-        factoryCode: state.factoryCode,
-        machineId: m.id,
-        machineNumber: m.machineNumber,
-        machineName: m.name,
-        sector: m.sector,
-        orderId: m.assignedOrderId || 'ORD-4082',
-        requiredSpecialty: specialty,
-        assignedWorkerId: specialist.employeeId,
-        assignedWorkerName: specialist.fullName,
-        assignedWorkerSkill: specialist.skill,
-        issueSummary: query,
-        promptMessage: `Urgent dispatch: You are requested to report to ${m.id} (${m.name}) to resolve this ${specialty.toLowerCase()} issue.`,
-        status: 'Pending',
-        reportedBy: `${submittedBy} (${senderRole})`,
-        escalationId: escId,
-        incidentId: incId,
-        declineReason: null,
-        declinedByIds: [],
-        createdAt: now,
-        updatedAt: now,
-        history: [{
-          status: 'Pending',
-          actor: `${submittedBy} (${senderRole})`,
-          at: now,
-          note: `Auto-dispatched ${specialty} ${specialist.fullName} (${specialist.employeeId}) for ${m.id}.`,
-        }],
-      };
-      state.workerDispatches.unshift(dispatch);
-      createdDispatches.push(dispatch);
+    createRoleBroadcastAndDispatch({
+      machineObj: m,
+      sectorLabel: m.sector,
+      specialty,
+      escalationId: escId,
+      incidentId: incId,
+    });
+  }
 
-      state.notifications.unshift({
-        notificationId: `NTF-DSP-${Date.now().toString().slice(-4)}-${specialist.employeeId}`,
-        factoryCode: state.factoryCode,
-        targetEmployeeIds: [specialist.employeeId],
-        dispatchId,
-        machineId: m.id,
-        title: `URGENT DISPATCH: ${m.id} (${specialty})`,
-        message: dispatch.promptMessage,
-        source: 'SPECIALIST_WORKER_DISPATCH',
-        createdAt: now,
-      });
-
-      state.managerNotifications.unshift({
-        id: `MNF-DSP-${Date.now().toString().slice(-5)}-${specialist.employeeId}`,
-        type: 'WORKER_DISPATCH_SENT',
-        severity: 'High',
-        dispatchId,
-        machineId: m.id,
-        title: `Specialist Dispatched: ${specialist.fullName} (${specialty}) -> ${m.id}`,
-        message: `Auto-routed ${m.id} issue to ${specialist.employeeId} (${specialist.skill}). Awaiting Accept & Go / Reject.`,
-        verified: false,
-        createdAt: now,
+  // Handle direct role request in Supervisor/Manager AI Ops Chatbot (e.g. "I need an electrician", "send an electrician to M-16")
+  if (!(analysis.failedMachines || []).length && analysis.isRoleRequest && analysis.requiredSpecialty) {
+    const refs = Array.isArray(analysis.requestedMachines) && analysis.requestedMachines.length
+      ? analysis.requestedMachines
+      : [null];
+    for (const ref of refs) {
+      const m = ref ? findMachineByRef(ref) : null;
+      createRoleBroadcastAndDispatch({
+        machineObj: m,
+        sectorLabel: senderSector || analysis.sector || 'Sector A — Fabrication',
+        specialty: analysis.requiredSpecialty,
       });
     }
   }
@@ -573,8 +637,8 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
     }
   }
 
-  // Update Tata live demand rate telemetry
-  state.tataLiveDemand = await fetchTataLiveDemandRate(state);
+  // Update Live demand rate telemetry
+  state.liveDemandRate = await fetchAiLiveDemandRate(state);
 
   // Reassign / allocate off-shift extra workers if machines increased OR demand increased
   const offShiftNotifiedWorkers = [];
@@ -684,10 +748,12 @@ async function processTechnicianQueryUpdate(state, { query, submittedBy, employe
       dispatchId: d.dispatchId,
       machineId: d.machineId,
       requiredSpecialty: d.requiredSpecialty,
+      targetRole: d.targetRole,
       assignedWorkerId: d.assignedWorkerId,
       assignedWorkerName: d.assignedWorkerName,
       status: d.status,
     })),
+    createdRoleNotifications,
     updatedAssignments,
     demandDeltaUnits: totalDemandAddedUnits,
     demandDeltaPct: analysis.demandIncreasePct || 0,
@@ -703,8 +769,8 @@ async function computeCsvFuturePredictions(state, { records, evaluation, csvFile
   const machines = state.machines || [];
   const workers = state.workers || [];
   const thresholds = state.thresholds || {};
-  const tataRate = state.tataLiveDemand?.surgePct || 15;
-  const growthMultiplier = Math.max(1.08, 1 + Math.min(0.45, Math.max(0.08, tataRate / 100)));
+  const demandRatePct = state.liveDemandRate?.surgePct || 15;
+  const growthMultiplier = Math.max(1.08, 1 + Math.min(0.45, Math.max(0.08, demandRatePct / 100)));
 
   // 1. Future Demand Prediction per order
   const orderMap = new Map();
