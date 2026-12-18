@@ -108,6 +108,13 @@
       box-shadow: 0 24px 56px -16px rgba(2, 6, 23, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.09);
     }
 
+    .auth-glass-card form,
+    .auth-glass-card .space-y-1,
+    .auth-glass-card [role="tablist"] {
+      position: relative;
+      z-index: 2;
+    }
+
     @keyframes accentShimmer {
       0% { background-position: 0% 50%; }
       100% { background-position: 200% 50%; }
@@ -121,16 +128,51 @@
     }
 
     .auth-input {
-      background: rgba(2, 6, 23, 0.65);
+      background: rgba(2, 6, 23, 0.72);
       border: 1px solid rgba(51, 65, 85, 0.85);
       color: #ffffff;
+      appearance: none;
+      -webkit-appearance: none;
+      background-image: none;
       transition: border-color 0.2s ease, box-shadow 0.2s ease;
     }
-    .auth-input::placeholder { color: #64748b; }
+    .auth-input::placeholder { color: #64748b; opacity: 1; }
     .auth-input:focus {
       outline: none;
       border-color: #007cc3;
       box-shadow: 0 0 0 3px rgba(0, 124, 195, 0.24);
+    }
+    .auth-input::before,
+    .auth-input::after,
+    .auth-password-wrap::before,
+    .auth-password-wrap::after {
+      content: none !important;
+      display: none !important;
+    }
+    /* Suppress browser native password reveal / clear / autofill badges that cause overlapping white dots/icons */
+    .auth-input::-ms-reveal,
+    .auth-input::-ms-clear {
+      display: none !important;
+      width: 0 !important;
+      height: 0 !important;
+    }
+    .auth-input::-webkit-textfield-decoration-container,
+    .auth-input::-webkit-credentials-auto-fill-button,
+    .auth-input::-webkit-contacts-auto-fill-button {
+      display: none !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+      opacity: 0 !important;
+      width: 0 !important;
+      height: 0 !important;
+    }
+    .auth-input:-webkit-autofill,
+    .auth-input:-webkit-autofill:hover,
+    .auth-input:-webkit-autofill:focus {
+      -webkit-text-fill-color: #ffffff;
+      -webkit-box-shadow: 0 0 0 1000px rgba(2, 6, 23, 0.96) inset;
+      transition: background-color 5000s ease-in-out 0s;
+      caret-color: #ffffff;
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -350,10 +392,10 @@
             <!-- Shared Password Field with Toggle -->
             <div class="space-y-1">
               <label for="signin-password" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Password</label>
-              <div class="relative">
-                <input id="signin-password" type="password" required autocomplete="current-password" placeholder="Enter your password" class="auth-input w-full rounded-xl px-4 py-2.5 pr-11 text-sm" />
-                <button type="button" onclick="toggleSecret('signin-password', this)" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors" aria-label="Toggle password visibility">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <div class="relative auth-password-wrap">
+                <input id="signin-password" type="password" required autocomplete="current-password" placeholder="Enter your password" class="auth-input w-full rounded-xl px-4 py-2.5 pr-10 text-sm" />
+                <button type="button" id="toggle-signin-password-btn" onclick="toggleSecret('signin-password', this)" class="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-0.5 bg-transparent border-0 text-slate-400 hover:text-sky-300 focus:outline-none transition-colors flex items-center justify-center" aria-label="Show password" aria-pressed="false">
+                  <svg class="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                   </svg>
@@ -441,7 +483,7 @@
 
               <div class="space-y-1">
                 <label for="signup-mgr-code" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">8-Digit Manager Code</label>
-                <div class="relative">
+                <div class="relative auth-password-wrap">
                   <input
                     id="signup-mgr-code"
                     type="password"
@@ -450,10 +492,10 @@
                     pattern="\d{8}"
                     autocomplete="off"
                     placeholder="Enter 8-digit manager code"
-                    class="auth-input w-full rounded-xl px-4 py-2 pr-11 text-sm font-mono tracking-widest"
+                    class="auth-input w-full rounded-xl px-4 py-2 pr-10 text-sm font-mono tracking-widest"
                   />
-                  <button type="button" id="toggle-mgr-code-btn" onclick="toggleSecret('signup-mgr-code', this)" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors" aria-label="Toggle 8-digit manager code visibility">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <button type="button" id="toggle-mgr-code-btn" onclick="toggleSecret('signup-mgr-code', this)" class="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-0.5 bg-transparent border-0 text-slate-400 hover:text-sky-300 focus:outline-none transition-colors flex items-center justify-center" aria-label="Show 8-digit manager code" aria-pressed="false">
+                    <svg class="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                     </svg>
@@ -471,10 +513,10 @@
             <!-- Shared Password Field with Toggle -->
             <div class="space-y-1">
               <label for="signup-password" class="block text-xs uppercase tracking-wider font-semibold text-slate-300">Password</label>
-              <div class="relative">
-                <input id="signup-password" type="password" required minlength="6" autocomplete="new-password" placeholder="Create password (min 6 chars)" class="auth-input w-full rounded-xl px-4 py-2 pr-11 text-sm" />
-                <button type="button" onclick="toggleSecret('signup-password', this)" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors" aria-label="Toggle password visibility">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <div class="relative auth-password-wrap">
+                <input id="signup-password" type="password" required minlength="6" autocomplete="new-password" placeholder="Create password (min 6 chars)" class="auth-input w-full rounded-xl px-4 py-2 pr-10 text-sm" />
+                <button type="button" id="toggle-signup-password-btn" onclick="toggleSecret('signup-password', this)" class="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-0.5 bg-transparent border-0 text-slate-400 hover:text-sky-300 focus:outline-none transition-colors flex items-center justify-center" aria-label="Show password" aria-pressed="false">
+                  <svg class="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                   </svg>
@@ -613,10 +655,46 @@
       document.getElementById('signup-mgr-code').required = currentRole === 'manager';
     }
 
+    const showPasswordState = {
+      'signin-password': false,
+      'signup-password': false,
+      'signup-mgr-code': false,
+    };
+
+    const EYE_OPEN_SVG = `<svg class="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>`;
+    const EYE_CLOSED_SVG = `<svg class="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 3l18 18" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10.477 10.477a3 3 0 104.243 4.243" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9.88 5.09A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.542 7a9.97 9.97 0 01-1.563 3.029M6.228 6.228A9.969 9.969 0 002.458 12c1.274 4.057 5.065 7 9.542 7 1.99 0 3.842-.58 5.4-1.578" /></svg>`;
+
+    function syncSecretFieldUI(inputId, btn) {
+      const input = document.getElementById(inputId);
+      if (!input) return;
+      const visible = Boolean(showPasswordState[inputId]);
+      input.type = visible ? 'text' : 'password';
+      if (btn) {
+        btn.innerHTML = visible ? EYE_CLOSED_SVG : EYE_OPEN_SVG;
+        btn.setAttribute('aria-label', visible ? 'Hide value' : 'Show value');
+        btn.setAttribute('aria-pressed', visible ? 'true' : 'false');
+        btn.classList.toggle('text-sky-400', visible);
+        btn.classList.toggle('text-slate-400', !visible);
+      }
+    }
+
+    function resetPasswordVisibility() {
+      const map = [
+        ['signin-password', 'toggle-signin-password-btn'],
+        ['signup-password', 'toggle-signup-password-btn'],
+        ['signup-mgr-code', 'toggle-mgr-code-btn'],
+      ];
+      map.forEach(([inputId, btnId]) => {
+        showPasswordState[inputId] = false;
+        syncSecretFieldUI(inputId, document.getElementById(btnId));
+      });
+    }
+
     function setAuthMode(mode, pushUrl = true) {
       currentMode = mode === 'signup' ? 'signup' : 'signin';
       document.getElementById('signinForm').classList.toggle('hidden', currentMode === 'signup');
       document.getElementById('signupForm').classList.toggle('hidden', currentMode !== 'signup');
+      resetPasswordVisibility();
       clearAlert();
       updateModeText();
 
@@ -629,12 +707,8 @@
     window.addEventListener('popstate', () => setAuthMode(resolveInitialMode(), false));
 
     function toggleSecret(inputId, btn) {
-      const input = document.getElementById(inputId);
-      if (!input) return;
-      const reveal = input.type === 'password';
-      input.type = reveal ? 'text' : 'password';
-      btn.classList.toggle('text-sky-400', reveal);
-      btn.classList.toggle('text-slate-400', !reveal);
+      showPasswordState[inputId] = !Boolean(showPasswordState[inputId]);
+      syncSecretFieldUI(inputId, btn);
     }
 
     function showAlert(type, message) {

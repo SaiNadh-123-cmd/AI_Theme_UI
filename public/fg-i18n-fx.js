@@ -513,6 +513,7 @@
           content: "";
           position: absolute;
           inset: 0;
+          z-index: 0;
           border-radius: inherit;
           pointer-events: none;
           opacity: var(--fg-glow-op, 0);
