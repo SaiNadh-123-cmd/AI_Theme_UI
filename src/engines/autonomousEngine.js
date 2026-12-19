@@ -1335,6 +1335,225 @@ function dispatchFleetFaultsBySkill(state, { uploadedBy = 'Manager', filename = 
   };
 }
 
+function generateCompany20DayForecast({ companyConfig, marketQuote = null, state, registeredPersonnel = [] }) {
+  const symbol = String(marketQuote?.symbol || companyConfig?.symbol || 'NVDA').toUpperCase();
+  const companyName = String(marketQuote?.companyName || companyConfig?.companyName || `${symbol} Corp.`);
+  const price = Number(marketQuote?.price || companyConfig?.basePrice || 138.6);
+  const changePct = Number(marketQuote?.changePct ?? companyConfig?.changePct ?? 1.5);
+  const demandBias = Number(companyConfig?.demandBias || 60);
+  const supplyBias = Number(companyConfig?.supplyBias || 56);
+  const currency = String(marketQuote?.currency || companyConfig?.currency || 'USD');
+
+  const machines = state.machines || [];
+  const operationalMachines = machines.filter((m) => isMachineOperationalStatus(m.operationalStatus));
+  const nonOperationalMachines = machines.filter((m) => !isMachineOperationalStatus(m.operationalStatus));
+  const registeredWorkers = (registeredPersonnel || []).filter((p) => p.role === 'worker');
+  const currentRosterCount = registeredWorkers.length;
+
+  const currentPlantCapacityDaily = Math.max(
+    240,
+    operationalMachines.reduce((s, m) => s + Number(m.capacityUnits || 100), 0)
+  );
+  const lostFaultCapacityDaily = nonOperationalMachines.reduce((s, m) => s + Number(m.capacityUnits || 100), 0);
+
+  const rawGrowth = (changePct * 4.4) + ((demandBias - supplyBias) * 0.72) + Number(state.liveDemandRate?.surgePct || 8) * 0.3;
+  const growthRatePct = Math.round(Math.max(-16, Math.min(44, rawGrowth)) * 10) / 10;
+
+  const utilizationSeed = Math.max(0.48, Math.min(0.98, 0.68 + ((demandBias - 52) * 0.009)));
+  const baselineDailyDemand = Math.max(120, Math.round(currentPlantCapacityDaily * utilizationSeed));
+
+  const peakCenter = growthRatePct >= 0 ? 15.5 : 4.5;
+  const days = [];
+  let projected20DayDemandTotal = 0;
+  let capacityExceedDays = 0;
+  let firstBottleneckDay = null;
+
+  for (let i = 0; i < 20; i++) {
+    const progress = (i + 1) / 20;
+    const cyclical = Math.sin(i * 0.68) * 0.035;
+    const dayDemand = Math.max(
+      40,
+      Math.round(baselineDailyDemand * (1 + (growthRatePct / 100) * progress + cyclical))
+    );
+    const uncertaintyPct = 0.04 + progress * 0.09;
+    const confidenceLow = Math.max(20, Math.round(dayDemand * (1 - uncertaintyPct)));
+    const confidenceHigh = Math.round(dayDemand * (1 + uncertaintyPct));
+    const gauss = Math.exp(-Math.pow((i - peakCenter) / 6.2, 2));
+    const probabilityDensity = Math.round((0.35 + gauss * 0.65) * 1000) / 1000;
+
+    projected20DayDemandTotal += dayDemand;
+    const exceedsCapacity = dayDemand > currentPlantCapacityDaily;
+    if (exceedsCapacity) {
+      capacityExceedDays++;
+      if (!firstBottleneckDay) firstBottleneckDay = i + 1;
+    }
+
+    days.push({
+      dayNumber: i + 1,
+      label: `D${i + 1}`,
+      projectedDemand: dayDemand,
+      plantCapacity: currentPlantCapacityDaily,
+      confidenceLow,
+      confidenceHigh,
+      probabilityDensity,
+      exceedsCapacity,
+    });
+  }
+
+  const projectedDay20Demand = days[19].projectedDemand;
+  const avgDailyDemand = Math.round(projected20DayDemandTotal / 20);
+  const avgPerMachineCap = Math.max(80, currentPlantCapacityDaily / Math.max(6, operationalMachines.length || 6));
+  const requiredWorkersCount = Math.max(
+    4,
+    Math.ceil((projectedDay20Demand / avgPerMachineCap) * 0.85) + nonOperationalMachines.length
+  );
+  const staffingDelta = requiredWorkersCount - currentRosterCount;
+
+  const activeCustomerRunRatePerHr = Math.round((baselineDailyDemand / 16) * 10) / 10;
+  const projectedRunRatePerHr = Math.round((projectedDay20Demand / 16) * 10) / 10;
+  const throughputEfficiencyPct = Math.round((avgDailyDemand / currentPlantCapacityDaily) * 1000) / 10;
+
+  const standardCostPerUnitUsd = Math.round(
+    Math.max(24, 46.5 - (operationalMachines.length * 0.14) + (nonOperationalMachines.length * 1.35) + (growthRatePct > 12 ? 1.8 : 0)) * 100
+  ) / 100;
+  const benchmarkCostPerUnitUsd = 48.0;
+  const costVariancePct = Math.round(((standardCostPerUnitUsd - benchmarkCostPerUnitUsd) / benchmarkCostPerUnitUsd) * 1000) / 10;
+
+  const trendDirection =
+    growthRatePct >= 10 ? 'High Surge' : growthRatePct >= 2 ? 'Steady Growth' : growthRatePct <= -2 ? 'Moderating' : 'Stable';
+
+  // Resource & Workforce Allocation Breakdown across the 6 specialist skills
+  const SKILL_PALETTE = [
+    { skill: 'Fabricator',            color: '#38BDF8', baseWeight: 22 },
+    { skill: 'Electrician',           color: '#A78BFA', baseWeight: 18 },
+    { skill: 'Mechanical Technician', color: '#F59E0B', baseWeight: 24 },
+    { skill: 'Hydraulics Specialist', color: '#FB7185', baseWeight: 14 },
+    { skill: 'Welder',                color: '#10B981', baseWeight: 12 },
+    { skill: 'Quality Inspector',     color: '#EC4899', baseWeight: 10 },
+  ];
+
+  const skillDemandScores = SKILL_PALETTE.map((entry) => {
+    const roleKey = normalizeRoleKey(entry.skill);
+    const dbRosterInSkill = registeredWorkers.filter((w) => normalizeRoleKey(w.skill) === roleKey).length;
+    const faultInSkill = nonOperationalMachines.filter(
+      (m) => normalizeRoleKey(m.requiredSpecialty || inferSpecialtyFromMachine(m)) === roleKey
+    ).length;
+    const weight = entry.baseWeight + dbRosterInSkill * 4 + faultInSkill * 9 + (growthRatePct > 10 && /mechanic|electric/i.test(entry.skill) ? 5 : 0);
+    return { ...entry, weight, registeredCount: dbRosterInSkill, faultCount: faultInSkill };
+  });
+
+  const totalSkillWeight = skillDemandScores.reduce((s, x) => s + x.weight, 0) || 100;
+  const resourceAllocation = skillDemandScores.map((x) => {
+    const sharePct = Math.round((x.weight / totalSkillWeight) * 1000) / 10;
+    const allocatedCrew = Math.max(1, Math.round((requiredWorkersCount * x.weight) / totalSkillWeight));
+    return {
+      skill: x.skill,
+      color: x.color,
+      sharePct,
+      allocatedCrew,
+      registeredCount: x.registeredCount,
+      faultCount: x.faultCount,
+    };
+  });
+
+  // Top Needed Skill for staffing recommendation
+  const topFaultSkill = [...resourceAllocation].sort((a, b) => (b.faultCount - a.faultCount) || (b.allocatedCrew - b.registeredCount))[0];
+
+  // Prescriptive Action Plan ("What To Do Next")
+  const recommendedActions = [];
+  if (staffingDelta > 0) {
+    recommendedActions.push({
+      step: '01',
+      priority: staffingDelta >= 4 ? 'CRITICAL' : 'HIGH',
+      title: `Close +${staffingDelta} Specialist Staffing Gap`,
+      detail: `Current registered roster has ${currentRosterCount} worker(s) vs ${requiredWorkersCount} required for ${companyName}'s 20-day demand (${projectedDay20Demand.toLocaleString()} u/day peak). Upload additional Team Roster shifts or dispatch reserve ${topFaultSkill.skill} crew before Day ${firstBottleneckDay || 7}.`,
+    });
+  } else {
+    recommendedActions.push({
+      step: '01',
+      priority: 'OPTIMAL',
+      title: `Maintain Balanced Crew Allocation (${currentRosterCount} Registered)`,
+      detail: `Your active database roster (${currentRosterCount} workers) covers the projected ${requiredWorkersCount}-worker peak for ${companyName}. Cross-train ${Math.min(3, currentRosterCount)} operators on ${topFaultSkill.skill} tasks for surge resilience.`,
+    });
+  }
+
+  if (nonOperationalMachines.length > 0) {
+    recommendedActions.push({
+      step: '02',
+      priority: 'CRITICAL',
+      title: `Recover ${nonOperationalMachines.length} Non-Operational Machine(s)`,
+      detail: `Clearing active faults restores +${lostFaultCapacityDaily.toLocaleString()} u/day capacity immediately. Confirm pending skill-matched dispatches on Worker Portals so Utilization stabilizes below 90%.`,
+    });
+  } else {
+    recommendedActions.push({
+      step: '02',
+      priority: 'MEDIUM',
+      title: 'Schedule Preventive Maintenance Window (Days 6–8)',
+      detail: `All ${operationalMachines.length} active machines are operational. Lock a 4-hour off-peak spindle/hydraulic check prior to Day 10 ramp to avoid unplanned downtime during ${companyName}'s peak fulfillment window.`,
+    });
+  }
+
+  if (capacityExceedDays > 0 || growthRatePct >= 10) {
+    recommendedActions.push({
+      step: '03',
+      priority: capacityExceedDays >= 5 ? 'HIGH' : 'MEDIUM',
+      title: `Activate Overflow Shift Before Day ${firstBottleneckDay || 10}`,
+      detail: `${capacityExceedDays > 0 ? `Projected daily demand exceeds ${currentPlantCapacityDaily.toLocaleString()} u/day plant capacity on ${capacityExceedDays} day(s). ` : ''}Shift 15–20% batch volume to Swing/Night reserve shift to boost throughput from ${activeCustomerRunRatePerHr} to ${projectedRunRatePerHr} u/hr.`,
+    });
+  } else {
+    recommendedActions.push({
+      step: '03',
+      priority: 'OPTIMAL',
+      title: 'Optimize Single-Shift Batch Cadence',
+      detail: `Daily demand stays within current ${currentPlantCapacityDaily.toLocaleString()} u/day plant capacity (${throughputEfficiencyPct}% avg utilization). Consolidate changeovers to trim idle spindle time.`,
+    });
+  }
+
+  recommendedActions.push({
+    step: '04',
+    priority: standardCostPerUnitUsd > benchmarkCostPerUnitUsd ? 'HIGH' : 'MEDIUM',
+    title: `Protect $${standardCostPerUnitUsd.toFixed(2)}/unit Operating Margin`,
+    detail: `${costVariancePct <= 0 ? `Currently ${Math.abs(costVariancePct)}% below the $${benchmarkCostPerUnitUsd.toFixed(2)} benchmark. ` : `Running +${costVariancePct}% above $${benchmarkCostPerUnitUsd.toFixed(2)} benchmark due to fault recovery overhead. `}Pre-stage raw inventory (+${Math.max(8, Math.round(Math.max(0, growthRatePct) * 0.6))}% safety stock) for ${companyName}.`,
+  });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    company: {
+      symbol,
+      companyName,
+      currency,
+      price: Math.round(price * 100) / 100,
+      changePct: Math.round(changePct * 100) / 100,
+      feedMode: marketQuote?.feedMode || 'Simulated Live Feed',
+      isSimulated: marketQuote?.isSimulated !== false,
+    },
+    kpis: {
+      projected20DayDemandTotal,
+      projectedDay20Demand,
+      avgDailyDemand,
+      growthRatePct,
+      trendDirection,
+      requiredWorkersCount,
+      currentRosterCount,
+      staffingDelta,
+      activeCustomerRunRatePerHr,
+      projectedRunRatePerHr,
+      throughputEfficiencyPct,
+      currentPlantCapacityDaily,
+      operationalMachinesCount: operationalMachines.length,
+      nonOperationalMachinesCount: nonOperationalMachines.length,
+      standardCostPerUnitUsd,
+      benchmarkCostPerUnitUsd,
+      costVariancePct,
+      capacityExceedDays,
+      firstBottleneckDay,
+    },
+    days,
+    resourceAllocation,
+    recommendedActions,
+  };
+}
+
 module.exports = {
   executeAutonomousIncidentDecision,
   checkExpiredIncidentSlas,
@@ -1347,4 +1566,5 @@ module.exports = {
   computeWorkerMismatchInfo,
   computeFleetStatusSummary,
   dispatchFleetFaultsBySkill,
+  generateCompany20DayForecast,
 };

@@ -373,10 +373,11 @@
           <div id="stock-supply-rate" class="text-cyan-300 font-semibold truncate">50 u/hr (+1.8%)</div>
         </div>
       </div>
-      <div class="pt-0.5">
+      <div class="pt-0.5 space-y-1.5">
         <svg id="stock-sparkline" viewBox="0 0 260 26" class="w-full h-6 block" aria-label="Stock trend sparkline">
           <polyline id="stock-sparkline-line" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="2,20 45,17 90,19 135,13 180,14 225,8 258,6"></polyline>
         </svg>
+        <button id="btn-stock-open-forecast" type="button" onclick="openCompanyForecastFromTicker()" class="w-full py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 font-mono text-[10px] accent-text font-semibold transition">Open 20-Day Company Forecast &rarr;</button>
       </div>
     </div>
   </aside>
@@ -860,6 +861,10 @@
     let csvPreviewData = null;
     let csvRawBuffer = '';
     let csvAnalyticsState = null;
+    let impactViewMode = 'company'; // 'company' (20-Day Growth Engine) | 'csv' (CSV Upload & Analytics)
+    let companyForecastState = null;
+    let companyForecastLoading = false;
+    let companySearchDraft = '';
     let showChatbotInOverview = false;
     let supChatDraft = '';
     let techQueryDraft = '';
@@ -1024,6 +1029,9 @@
       document.getElementById('hud-storage-badge').textContent = `DB: ${appState.storage.mode.toUpperCase()}`;
 
       const cfg = getRoleNavConfig(u.role);
+      if (appState.companyForecast && !companyForecastState) {
+        companyForecastState = appState.companyForecast;
+      }
       if (u.role === 'worker') {
         activeModule = resolveModuleFromUrl('worker');
       } else if (!initialRouteApplied) {
@@ -1150,8 +1158,14 @@
         case 'escalations': root.innerHTML = renderEscalationsModule(); break;
         case 'records': root.innerHTML = renderRecordsModule(); break;
         case 'impact':
+          if (!companyForecastState && !companyForecastLoading && (appState.user.role === 'manager' || appState.user.role === 'supervisor')) {
+            loadCompany20DayForecast(stockWidgetState?.symbol || 'NVDA', { syncWidget: false });
+          }
           root.innerHTML = renderImpactModule();
-          if (csvAnalyticsState) requestAnimationFrame(renderCsvAnalyticsCharts);
+          requestAnimationFrame(() => {
+            if (impactViewMode === 'company' && companyForecastState) renderCompanyForecastCharts();
+            if (csvAnalyticsState) renderCsvAnalyticsCharts();
+          });
           break;
         case 'settings': root.innerHTML = renderSettingsModule(); break;
       }
@@ -2536,7 +2550,161 @@
         </div>`;
     }
 
-    // 12. MANAGER CSV FUTURE PREDICTION DASHBOARD (CSV Bar/Pie/Today-Tomorrow Forecast Charts + FactoryGuard Pillars + Business Impact)
+    // 12. COMPANY INTELLIGENCE & 20-DAY PREDICTIVE GROWTH ENGINE + CSV ANALYTICS + BUSINESS IMPACT
+    function renderCompanyForecastSection() {
+      const cf = companyForecastState || appState.companyForecast;
+      const top10 = appState.top10Companies || [
+        { symbol: 'NVDA', companyName: 'NVIDIA Corp.' },
+        { symbol: 'AAPL', companyName: 'Apple Inc.' },
+        { symbol: 'MSFT', companyName: 'Microsoft Corp.' },
+        { symbol: 'AMZN', companyName: 'Amazon.com, Inc.' },
+        { symbol: 'GOOGL', companyName: 'Alphabet Inc.' },
+        { symbol: 'META', companyName: 'Meta Platforms, Inc.' },
+        { symbol: 'TSLA', companyName: 'Tesla, Inc.' },
+        { symbol: 'AVGO', companyName: 'Broadcom Inc.' },
+        { symbol: 'TSM', companyName: 'Taiwan Semiconductor' },
+        { symbol: 'LLY', companyName: 'Eli Lilly and Co.' },
+      ];
+      const activeSym = cf?.company?.symbol || stockWidgetState?.symbol || 'NVDA';
+      const priorityBadge = (pri) => {
+        if (pri === 'CRITICAL') return 'bg-rose-500/20 text-rose-200 border-rose-400/50';
+        if (pri === 'HIGH') return 'bg-amber-500/20 text-amber-200 border-amber-400/50';
+        if (pri === 'OPTIMAL') return 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45';
+        return 'bg-sky-500/20 text-sky-200 border-sky-400/45';
+      };
+
+      return `
+        <div id="company-20day-intelligence" class="glass-panel rounded-2xl p-5 space-y-5 text-xs">
+          <!-- Top Mode Switcher & Title -->
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+            <div>
+              <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">COMPANY INTELLIGENCE &amp; 20-DAY PREDICTIVE GROWTH ENGINE</div>
+              <h1 class="font-display text-xl sm:text-2xl font-medium text-white">20-Day Demand Forecast, Workforce Delta, Prescriptive Actions &amp; Analytics</h1>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="btn-impact-mode-company" onclick="impactViewMode='company'; renderActiveModule();" class="px-3.5 py-2 rounded-xl font-mono text-[11px] font-semibold border transition ${impactViewMode === 'company' ? 'accent-border accent-soft-bg text-white' : 'border-white/15 text-[#CBD5E1] hover:text-white'}">Company 20-Day Forecast</button>
+              <button type="button" id="btn-impact-mode-csv" onclick="impactViewMode='csv'; renderActiveModule();" class="px-3.5 py-2 rounded-xl font-mono text-[11px] font-semibold border transition ${impactViewMode === 'csv' ? 'accent-border accent-soft-bg text-white' : 'border-white/15 text-[#CBD5E1] hover:text-white'}">CSV Upload &amp; Data Analytics</button>
+            </div>
+          </div>
+
+          <!-- Select or Search Company Bar + Quick-Select Chips Synced with Live Feed -->
+          <div class="rounded-xl bg-[#040712]/80 border border-white/15 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-mono text-[10px] uppercase tracking-[0.14em] accent-text font-semibold">Select or Search Company (Synced with Live Market Feed)</div>
+              <span class="font-mono text-[10px] text-[#CBD5E1]">${cf ? `${esc(cf.company.companyName)} (${esc(cf.company.symbol)}) • ${esc(cf.company.feedMode)}` : 'Select a company below'}</span>
+            </div>
+
+            <form onsubmit="submitCompanyForecastSearch(event)" class="flex flex-col sm:flex-row gap-2">
+              <input id="company-forecast-search" type="text" value="${esc(companySearchDraft)}" oninput="companySearchDraft=this.value" placeholder="Type any company name or ticker (e.g. NVDA, Rivian, Siemens, Toyota)..." class="fg-input flex-1 rounded-xl px-3.5 py-2 font-mono text-xs text-white" />
+              <button id="btn-generate-company-forecast" type="submit" ${companyForecastLoading ? 'disabled' : ''} class="px-5 py-2 rounded-xl bg-ivory text-obsidian font-mono text-xs font-semibold hover:bg-white shrink-0 disabled:opacity-60">${companyForecastLoading ? 'COMPUTING FORECAST...' : 'Generate 20-Day Forecast'}</button>
+            </form>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${top10.map((c) => `
+                <button type="button" onclick="loadCompany20DayForecast('${esc(c.symbol)}')" class="px-2.5 py-1 rounded-lg font-mono text-[10px] font-semibold border transition ${activeSym === c.symbol ? 'accent-border accent-soft-bg text-white' : 'bg-white/[0.04] border-white/10 text-[#CBD5E1] hover:text-white hover:border-white/30'}">${esc(c.symbol)}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          ${
+            cf
+              ? `<div class="space-y-5">
+                  <!-- 4 Business Intelligence & 20-Day Forecast KPI Cards -->
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <div class="rounded-xl bg-[#040712]/80 border border-sky-400/35 p-4 space-y-1.5">
+                      <div class="font-mono text-[10px] accent-text font-semibold uppercase">01 // PROJECTED 20-DAY DEMAND &amp; GROWTH</div>
+                      <div id="kpi-20d-demand" class="font-display text-2xl font-bold text-white">${cf.kpis.projected20DayDemandTotal.toLocaleString()} <span class="font-mono text-xs ${cf.kpis.growthRatePct >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${cf.kpis.growthRatePct >= 0 ? '+' : ''}${cf.kpis.growthRatePct}%</span></div>
+                      <div class="flex items-center justify-between text-[11px] text-[#CBD5E1]">
+                        <span>Day-20 Peak: <strong class="text-white font-mono">${cf.kpis.projectedDay20Demand.toLocaleString()} u/d</strong></span>
+                        <span class="px-1.5 py-0.5 rounded border font-mono text-[9px] ${cf.kpis.growthRatePct >= 0 ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200' : 'bg-rose-500/15 border-rose-400/40 text-rose-200'}">${esc(cf.kpis.trendDirection)}</span>
+                      </div>
+                    </div>
+
+                    <div class="rounded-xl bg-[#040712]/80 border ${cf.kpis.staffingDelta > 0 ? 'border-amber-400/50' : 'border-emerald-400/35'} p-4 space-y-1.5">
+                      <div class="font-mono text-[10px] text-amber-300 font-semibold uppercase">02 // REQUIRED WORKERS VS CURRENT ROSTER</div>
+                      <div id="kpi-20d-workers" class="font-display text-2xl font-bold text-white">${cf.kpis.requiredWorkersCount} <span class="font-mono text-xs text-[#CBD5E1]">vs ${cf.kpis.currentRosterCount} in DB</span></div>
+                      <div class="text-[11px] ${cf.kpis.staffingDelta > 0 ? 'text-amber-300 font-semibold' : 'text-emerald-300'}">${cf.kpis.staffingDelta > 0 ? `+${cf.kpis.staffingDelta} additional worker(s) needed` : `Roster covers demand (${Math.abs(cf.kpis.staffingDelta)} buffer)`}</div>
+                    </div>
+
+                    <div class="rounded-xl bg-[#040712]/80 border border-emerald-400/35 p-4 space-y-1.5">
+                      <div class="font-mono text-[10px] text-emerald-300 font-semibold uppercase">03 // CUSTOMER RUN-RATE &amp; THROUGHPUT</div>
+                      <div id="kpi-20d-runrate" class="font-display text-2xl font-bold text-white">${cf.kpis.activeCustomerRunRatePerHr} <span class="font-mono text-xs text-emerald-300">u/hr &rarr; ${cf.kpis.projectedRunRatePerHr}</span></div>
+                      <div class="text-[11px] text-[#CBD5E1]">Throughput Utilization: <strong class="text-white font-mono">${cf.kpis.throughputEfficiencyPct}%</strong> (${cf.kpis.operationalMachinesCount} active machines)</div>
+                    </div>
+
+                    <div class="rounded-xl bg-[#040712]/80 border border-purple-400/35 p-4 space-y-1.5">
+                      <div class="font-mono text-[10px] text-purple-300 font-semibold uppercase">04 // COST-PER-UNIT BENCHMARK</div>
+                      <div id="kpi-20d-cost" class="font-display text-2xl font-bold text-white">$${cf.kpis.standardCostPerUnitUsd.toFixed(2)} <span class="font-mono text-xs ${cf.kpis.costVariancePct <= 0 ? 'text-emerald-300' : 'text-amber-300'}">${cf.kpis.costVariancePct <= 0 ? '' : '+'}${cf.kpis.costVariancePct}% vs std</span></div>
+                      <div class="text-[11px] text-[#CBD5E1]">Standard Benchmark: <strong class="text-white font-mono">$${cf.kpis.benchmarkCostPerUnitUsd.toFixed(2)} / unit</strong></div>
+                    </div>
+                  </div>
+
+                  <!-- Prescriptive Action Plan ("What To Do Next") -->
+                  <div id="ai-recommended-actions" class="rounded-xl bg-[#040712]/80 border accent-border p-4 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                      <div>
+                        <div class="font-mono text-[10px] uppercase tracking-[0.15em] accent-text font-semibold">AI RECOMMENDED ACTIONS — WHAT TO DO NEXT</div>
+                        <h2 class="font-display text-base font-medium text-white">Prioritized Operational Plan for ${esc(cf.company.companyName)} (${esc(cf.company.symbol)})</h2>
+                      </div>
+                      <span class="font-mono text-[10px] text-[#CBD5E1]">20-Day Window • ${cf.kpis.capacityExceedDays} bottleneck day(s)</span>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      ${(cf.recommendedActions || []).map((act) => `
+                        <div class="rounded-xl bg-white/[0.03] border border-white/10 p-3.5 space-y-1.5">
+                          <div class="flex items-center justify-between gap-2">
+                            <span class="font-mono text-[10px] font-bold accent-text">STEP ${esc(act.step)} • ${esc(act.title)}</span>
+                            <span class="px-2 py-0.5 rounded-full border font-mono text-[9px] font-semibold ${priorityBadge(act.priority)}">${esc(act.priority)}</span>
+                          </div>
+                          <p class="text-[#E2E8F0] leading-relaxed text-[11px]">${esc(act.detail)}</p>
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+
+                  <!-- 3 Responsive Interactive Charts: 20-Day Bar, Density/Area Plot, Skill Allocation Donut -->
+                  <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div class="rounded-xl bg-[#040712]/80 border border-white/10 p-4 space-y-2">
+                      <div class="flex justify-between items-center font-mono text-[10px]">
+                        <span class="accent-text font-semibold uppercase">BAR GRAPH: 20-DAY DEMAND vs CAPACITY</span>
+                        <span class="text-[#CBD5E1]">Cap: ${cf.kpis.currentPlantCapacityDaily.toLocaleString()} u/d</span>
+                      </div>
+                      <canvas id="company-20d-bar-chart" class="w-full h-56 block"></canvas>
+                    </div>
+
+                    <div class="rounded-xl bg-[#040712]/80 border border-white/10 p-4 space-y-2">
+                      <div class="flex justify-between items-center font-mono text-[10px]">
+                        <span class="text-emerald-300 font-semibold uppercase">DENSITY / AREA: GROWTH &amp; PROBABILITY</span>
+                        <span class="text-[#CBD5E1]">${cf.kpis.growthRatePct >= 0 ? '+' : ''}${cf.kpis.growthRatePct}% trajectory</span>
+                      </div>
+                      <canvas id="company-20d-density-chart" class="w-full h-56 block"></canvas>
+                    </div>
+
+                    <div class="rounded-xl bg-[#040712]/80 border border-white/10 p-4 space-y-2">
+                      <div class="flex justify-between items-center font-mono text-[10px]">
+                        <span class="text-purple-300 font-semibold uppercase">DONUT: WORKFORCE SKILL ALLOCATION</span>
+                        <span class="text-[#CBD5E1]">${cf.kpis.requiredWorkersCount} crew req</span>
+                      </div>
+                      <div class="grid grid-cols-12 gap-2 items-center">
+                        <div class="col-span-6"><canvas id="company-20d-donut-chart" class="w-full h-52 block"></canvas></div>
+                        <div class="col-span-6 space-y-1.5 font-mono text-[10px]">
+                          ${(cf.resourceAllocation || []).map((r) => `
+                            <div class="flex items-center justify-between gap-1.5">
+                              <span class="flex items-center gap-1.5 truncate"><span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background:${r.color}"></span><span class="truncate text-white" title="${esc(r.skill)}">${esc(r.skill)}</span></span>
+                              <span class="text-[#CBD5E1] shrink-0">${r.sharePct}%</span>
+                            </div>`).join('')}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>`
+              : `<div class="rounded-xl bg-[#040712]/70 border border-dashed border-white/20 p-6 text-center space-y-2">
+                  <div class="font-mono text-xs accent-text font-semibold uppercase">Loading Company 20-Day Forecast Engine...</div>
+                  <p class="text-[#CBD5E1]">Select any company ticker above or enter a custom company name to compute 20-day demand projections, workforce requirements, and prescriptive actions.</p>
+                </div>`
+          }
+        </div>`;
+    }
+
     function renderImpactModule() {
       const bi = appState.businessImpact;
       const customers = appState.evaluation.customerAnalytics || [];
@@ -2544,14 +2712,17 @@
       const ca = csvAnalyticsState;
 
       return `
-        <!-- CSV Upload & Auto-Generated Visual Analytics + Today/Tomorrow Demand Prediction -->
-        <div class="glass-panel rounded-2xl p-5 space-y-4 text-xs">
+        ${impactViewMode === 'company' ? renderCompanyForecastSection() : ''}
+
+        <!-- CSV Upload & Auto-Generated Visual Analytics + Today/Tomorrow Demand Prediction (Secondary Tab) -->
+        <div id="csv-upload-analytics-panel" class="glass-panel rounded-2xl p-5 space-y-4 text-xs ${impactViewMode === 'csv' ? '' : 'hidden'}">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
             <div>
               <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">MANAGER CSV ANALYTICS &amp; AI FUTURE PREDICTION DASHBOARD</div>
-              <h1 class="font-display text-xl font-medium text-white">CSV Charts, Today &amp; Tomorrow Demand Forecast, Supply &amp; Failure Risk</h1>
+              <h2 class="font-display text-xl font-medium text-white">CSV Upload, Bar/Pie Charts, Today &amp; Tomorrow Demand Forecast &amp; Failure Risk</h2>
             </div>
             <div class="flex flex-wrap gap-2">
+              ${impactViewMode !== 'company' ? `<button type="button" onclick="impactViewMode='company'; renderActiveModule();" class="px-3.5 py-2 rounded-xl glass-panel border accent-border font-mono text-white">&larr; Company 20-Day Forecast</button>` : ''}
               <button onclick="runCsvPredictionAnalysis(true)" id="btn-run-prediction" class="px-4 py-2 rounded-xl bg-ivory text-obsidian font-mono font-semibold hover:bg-white">PREDICT FROM CSV / ACTIVE DATA</button>
               <button onclick="loadEdgeAndPredict()" class="px-3 py-2 rounded-xl accent-soft-bg border accent-border font-mono text-white">LOAD EDGE CSV &amp; PREDICT</button>
             </div>
@@ -3277,9 +3448,236 @@
       }
       if (bodyEl) bodyEl.style.display = s.collapsed ? 'none' : 'block';
       if (toggleBtn) toggleBtn.innerHTML = s.collapsed ? '+' : '&minus;';
+      const openForecastBtn = document.getElementById('btn-stock-open-forecast');
+      if (openForecastBtn) openForecastBtn.style.display = appState?.user?.role === 'worker' ? 'none' : 'block';
       if (window.FG_I18N && uiState.language !== 'en') {
         window.FG_I18N.translateElementTree(widget, uiState.language);
       }
+    }
+
+    async function loadCompany20DayForecast(companyQuery = null, opts = {}) {
+      const { syncWidget = true, showBanner = false } = opts;
+      const q = String(companyQuery || stockWidgetState?.symbol || 'NVDA').trim() || 'NVDA';
+      if (companyForecastLoading) return;
+      companyForecastLoading = true;
+      try {
+        const res = await api('/api/predictions/company-forecast', {
+          method: 'POST',
+          body: JSON.stringify({ companyQuery: q }),
+        });
+        companyForecastState = res.forecast;
+        if (appState) appState.companyForecast = res.forecast;
+        if (syncWidget && res.marketQuote) {
+          Object.assign(stockWidgetState, res.marketQuote, { lastServerSyncMs: Date.now() });
+          const sel = document.getElementById('stock-ticker-select');
+          if (sel && [...sel.options].some((o) => o.value === res.marketQuote.symbol)) {
+            sel.value = res.marketQuote.symbol;
+          }
+          renderStockWidgetDom();
+        }
+        if (showBanner) {
+          showToast(`20-Day Forecast Ready: ${res.forecast.company.companyName} (${res.forecast.kpis.growthRatePct >= 0 ? '+' : ''}${res.forecast.kpis.growthRatePct}%)`);
+        }
+      } catch (err) {
+        showToast(err.message || 'Unable to compute 20-day forecast.', true);
+      } finally {
+        companyForecastLoading = false;
+        if (activeModule === 'impact') {
+          await renderActiveModule();
+        }
+      }
+    }
+
+    function submitCompanyForecastSearch(e) {
+      if (e) e.preventDefault();
+      const inp = document.getElementById('company-forecast-search');
+      const q = (inp?.value || companySearchDraft || stockWidgetState?.symbol || 'NVDA').trim();
+      if (!q) return;
+      companySearchDraft = q;
+      loadCompany20DayForecast(q, { syncWidget: true, showBanner: true });
+    }
+
+    async function openCompanyForecastFromTicker() {
+      const q = stockWidgetState?.symbol || stockWidgetState?.companyName || 'NVDA';
+      impactViewMode = 'company';
+      await switchModule('impact');
+      await loadCompany20DayForecast(q, { syncWidget: false, showBanner: true });
+    }
+
+    function renderCompanyForecastCharts() {
+      const cf = companyForecastState || appState?.companyForecast;
+      if (!cf) return;
+      drawCompany20DayBarChart('company-20d-bar-chart', cf.days || [], cf.kpis?.currentPlantCapacityDaily || 2000);
+      drawCompany20DayDensityChart('company-20d-density-chart', cf.days || []);
+      drawCompanyDonutChart('company-20d-donut-chart', cf.resourceAllocation || []);
+    }
+
+    function drawCompany20DayBarChart(id, days, capacityDaily) {
+      const c = document.getElementById(id); if (!c || !days.length) return;
+      const w = c.clientWidth || 340, h = c.clientHeight || 224;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      c.width = Math.floor(w * dpr); c.height = Math.floor(h * dpr);
+      const ctx = c.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const pad = { t: 22, r: 12, b: 28, l: 38 };
+      const cw = w - pad.l - pad.r, ch = h - pad.t - pad.b;
+      const maxVal = Math.max(capacityDaily * 1.12, ...days.map((d) => d.projectedDemand)) || 100;
+
+      // Grid lines
+      ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+      ctx.lineWidth = 1;
+      for (let g = 0; g <= 3; g++) {
+        const y = pad.t + (ch * g) / 3;
+        ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+        const labelVal = Math.round(maxVal * (1 - g / 3));
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = '9px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(labelVal >= 1000 ? `${(labelVal / 1000).toFixed(1)}k` : String(labelVal), pad.l - 4, y + 3);
+      }
+
+      const slot = cw / days.length;
+      const bw = Math.max(4, slot * 0.68);
+      days.forEach((d, idx) => {
+        const x = pad.l + idx * slot + (slot - bw) / 2;
+        const bh = Math.max(3, (d.projectedDemand / maxVal) * ch);
+        const y = pad.t + ch - bh;
+        ctx.fillStyle = d.exceedsCapacity ? '#FB7185' : (idx >= 15 ? '#10B981' : '#38BDF8');
+        ctx.fillRect(x, y, bw, bh);
+        if (idx === 0 || (idx + 1) % 5 === 0) {
+          ctx.fillStyle = '#CBD5E1';
+          ctx.font = '9px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`D${d.dayNumber}`, x + bw / 2, h - 10);
+        }
+      });
+
+      // Capacity threshold line
+      const capY = pad.t + ch - (capacityDaily / maxVal) * ch;
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(pad.l, capY); ctx.lineTo(w - pad.r, capY); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#FCD34D';
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`CAP ${capacityDaily}`, w - pad.r, Math.max(11, capY - 4));
+    }
+
+    function drawCompany20DayDensityChart(id, days) {
+      const c = document.getElementById(id); if (!c || !days.length) return;
+      const w = c.clientWidth || 340, h = c.clientHeight || 224;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      c.width = Math.floor(w * dpr); c.height = Math.floor(h * dpr);
+      const ctx = c.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const pad = { t: 22, r: 12, b: 28, l: 38 };
+      const cw = w - pad.l - pad.r, ch = h - pad.t - pad.b;
+      const maxVal = Math.max(...days.map((d) => d.confidenceHigh || d.projectedDemand), 100) * 1.06;
+      const xAt = (i) => pad.l + (i / Math.max(1, days.length - 1)) * cw;
+      const yAt = (v) => pad.t + ch - (v / maxVal) * ch;
+
+      // Grid lines
+      ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+      ctx.lineWidth = 1;
+      for (let g = 0; g <= 3; g++) {
+        const y = pad.t + (ch * g) / 3;
+        ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      }
+
+      // Probability confidence band (Area density)
+      ctx.beginPath();
+      days.forEach((d, i) => {
+        const x = xAt(i), y = yAt(d.confidenceHigh || d.projectedDemand);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      for (let i = days.length - 1; i >= 0; i--) {
+        ctx.lineTo(xAt(i), yAt(days[i].confidenceLow || days[i].projectedDemand));
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.fill();
+
+      // Main growth trajectory gradient area fill
+      const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ch);
+      grad.addColorStop(0, 'rgba(16, 185, 129, 0.42)');
+      grad.addColorStop(1, 'rgba(16, 185, 129, 0.02)');
+      ctx.beginPath();
+      days.forEach((d, i) => {
+        const x = xAt(i), y = yAt(d.projectedDemand);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.lineTo(xAt(days.length - 1), pad.t + ch);
+      ctx.lineTo(xAt(0), pad.t + ch);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Primary curve stroke
+      ctx.strokeStyle = '#34D399';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      days.forEach((d, i) => {
+        const x = xAt(i), y = yAt(d.projectedDemand);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // Axis labels
+      ctx.fillStyle = '#CBD5E1';
+      ctx.font = '9px "JetBrains Mono", monospace';
+      [0, 4, 9, 14, 19].forEach((idx) => {
+        if (!days[idx]) return;
+        ctx.textAlign = 'center';
+        ctx.fillText(`D${days[idx].dayNumber}`, xAt(idx), h - 10);
+      });
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#34D399';
+      ctx.fillText(`D20: ${days[days.length - 1].projectedDemand}`, w - pad.r, 12);
+    }
+
+    function drawCompanyDonutChart(id, allocation) {
+      const c = document.getElementById(id); if (!c || !allocation.length) return;
+      const w = c.clientWidth || 160, h = c.clientHeight || 208;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      c.width = Math.floor(w * dpr); c.height = Math.floor(h * dpr);
+      const ctx = c.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w / 2, cy = h / 2;
+      const radius = Math.max(36, Math.min(w, h) / 2 - 10);
+      const total = allocation.reduce((s, x) => s + Number(x.sharePct || 0), 0) || 100;
+      let startAng = -Math.PI / 2;
+
+      allocation.forEach((item) => {
+        const angle = (Number(item.sharePct || 0) / total) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, radius, startAng, startAng + angle);
+        ctx.closePath();
+        ctx.fillStyle = item.color || '#38BDF8';
+        ctx.fill();
+        ctx.strokeStyle = '#060A18';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        startAng += angle;
+      });
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius * 0.52, 0, Math.PI * 2);
+      ctx.fillStyle = '#060A18';
+      ctx.fill();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('6 SKILLS', cx, cy);
     }
 
     async function refreshStockWidget(customQuery = null) {
@@ -3300,11 +3698,15 @@
       renderStockWidgetDom();
     }
 
-    function searchStockCompany(e) {
+    async function searchStockCompany(e) {
       if (e) e.preventDefault();
       const q = (document.getElementById('stock-search-input')?.value || '').trim();
       if (!q) return;
-      refreshStockWidget(q);
+      await refreshStockWidget(q);
+      if (activeModule === 'impact' && appState?.user?.role !== 'worker') {
+        companySearchDraft = q;
+        loadCompany20DayForecast(stockWidgetState.symbol || q, { syncWidget: false });
+      }
     }
 
     function tickStockWidget() {
@@ -3316,11 +3718,15 @@
       renderStockWidgetDom();
     }
 
-    function changeStockTicker(symbol) {
+    async function changeStockTicker(symbol) {
       stockWidgetState.symbol = symbol;
       const inp = document.getElementById('stock-search-input');
       if (inp) inp.value = '';
-      refreshStockWidget();
+      await refreshStockWidget();
+      if (activeModule === 'impact' && appState?.user?.role !== 'worker') {
+        companySearchDraft = '';
+        loadCompany20DayForecast(symbol, { syncWidget: false });
+      }
     }
 
     function toggleStockWidgetCollapse() {

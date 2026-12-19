@@ -1237,4 +1237,77 @@ test('16. Dynamic CSV Status Recognition (40 Machines) & Strict Skill-Matched Di
   assert.equal(rstRes.body.machinesCount, 20);
 });
 
+test('17. Company Intelligence & 20-Day Predictive Growth Engine (KPIs, Actions, 3 Charts & Live Ticker Sync)', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-102', password: 'worker102' }),
+  });
+  assert.equal(wIn.status, 200);
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  // Worker blocked from manager predictive forecast API
+  const wDenied = await httpJson('/api/predictions/company-forecast', {
+    method: 'POST',
+    headers: { Cookie: workerCookie },
+    body: JSON.stringify({ companyQuery: 'NVDA' }),
+  });
+  assert.equal(wDenied.status, 403);
+
+  // Manager runs 20-day forecast for Top-10 ticker NVDA
+  const nvdaRes = await httpJson('/api/predictions/company-forecast', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ companyQuery: 'NVDA' }),
+  });
+  assert.equal(nvdaRes.status, 200);
+  const fc = nvdaRes.body.forecast;
+  assert.equal(fc.company.symbol, 'NVDA');
+  assert.equal(fc.days.length, 20);
+  assert.ok(fc.kpis.projected20DayDemandTotal > 0);
+  assert.ok(Number.isFinite(fc.kpis.growthRatePct));
+  assert.ok(fc.kpis.requiredWorkersCount >= 4);
+  assert.ok(fc.kpis.currentRosterCount >= 6);
+  assert.equal(fc.kpis.staffingDelta, fc.kpis.requiredWorkersCount - fc.kpis.currentRosterCount);
+  assert.ok(fc.kpis.activeCustomerRunRatePerHr > 0);
+  assert.ok(fc.kpis.standardCostPerUnitUsd > 0);
+  assert.equal(fc.recommendedActions.length, 4);
+  assert.equal(fc.resourceAllocation.length, 6);
+  for (const sk of ['Fabricator', 'Electrician', 'Mechanical Technician', 'Hydraulics Specialist', 'Welder', 'Quality Inspector']) {
+    assert.ok(fc.resourceAllocation.some((r) => r.skill === sk), `Missing ${sk} in Donut allocation`);
+  }
+
+  // Manager searches custom company name (Rivian Motors) and gets valid 20-day forecast + persistence in /api/state
+  const custRes = await httpJson('/api/predictions/company-forecast', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ companyQuery: 'Rivian Motors' }),
+  });
+  assert.equal(custRes.status, 200);
+  assert.equal(custRes.body.forecast.days.length, 20);
+  assert.equal(custRes.body.forecast.recommendedActions.length, 4);
+
+  const mgrSt = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(mgrSt.body.companyForecast.company.symbol, custRes.body.forecast.company.symbol);
+  assert.equal(mgrSt.body.top10Companies.length, 10);
+
+  // Verify dashboard HTML contains Company Selector, 20-day charts, Recommended Actions & Ticker link
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
+  assert.ok(dashHtml.includes('Select or Search Company'));
+  assert.ok(dashHtml.includes('Generate 20-Day Forecast'));
+  assert.ok(dashHtml.includes('AI RECOMMENDED ACTIONS'));
+  assert.ok(dashHtml.includes('company-20d-bar-chart'));
+  assert.ok(dashHtml.includes('company-20d-density-chart'));
+  assert.ok(dashHtml.includes('company-20d-donut-chart'));
+  assert.ok(dashHtml.includes('btn-stock-open-forecast'));
+  assert.ok(dashHtml.includes('CSV Upload &amp; Data Analytics'));
+});
+
+
 

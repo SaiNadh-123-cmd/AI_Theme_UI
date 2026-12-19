@@ -18,6 +18,7 @@ const {
   computeWorkerMismatchInfo,
   computeFleetStatusSummary,
   dispatchFleetFaultsBySkill,
+  generateCompany20DayForecast,
 } = require('./engines/autonomousEngine');
 const { SCENARIOS } = require('./engines/scenarios');
 
@@ -894,6 +895,8 @@ app.get('/api/state', requireAuth, async (req, res) => {
     technicianQueries: state.technicianQueries || [],
     teamRoster: fullRoster,
     latestPredictionReport: state.latestPredictionReport || null,
+    companyForecast: state.companyForecast || null,
+    top10Companies: TOP_10_STOCKS.map((s) => ({ symbol: s.symbol, companyName: s.companyName })),
     machineIncidents: state.machineIncidents || [],
     managerNotifications: state.managerNotifications || [],
     roleNotifications: state.roleNotifications || [],
@@ -2028,10 +2031,8 @@ app.get('/api/market/companies', requireAuth, async (req, res) => {
   res.json({ companies: matches, top10: TOP_10_STOCKS });
 });
 
-app.get('/api/market/stock', requireAuth, async (req, res) => {
-  const rawQuery = String(req.query.q || req.query.symbol || 'AAPL').trim();
+async function fetchLiveOrSimulatedMarketQuote(rawQuery, state) {
   let cfg = resolveCompanyEntry(rawQuery);
-  const state = await store.getFactoryState(req.user.factory_code);
   const plantDemandRate = state.liveDemandRate?.currentDemandRateUnitsPerHr || 54;
   const plantDemandSurgePct = state.liveDemandRate?.surgePct ?? 17.4;
 
@@ -2044,9 +2045,8 @@ app.get('/api/market/stock', requireAuth, async (req, res) => {
   const supplyTrendPct = Math.round(((onlineMachines - 18) * 1.4 + (cfg.changePct * 0.45)) * 10) / 10;
 
   try {
-    // If custom query is not in Top 10, try Yahoo Finance search first to resolve exact ticker
     const inTop10 = TOP_10_STOCKS.some((s) => s.symbol === cfg.symbol);
-    if (!inTop10 && rawQuery.length >= 2) {
+    if (!inTop10 && String(rawQuery || '').length >= 2) {
       const searchUrl = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(rawQuery)}&quotesCount=3&newsCount=0`;
       const sr = await fetch(searchUrl, { headers: { 'User-Agent': 'FactoryGuard-AI/1.0' }, signal: AbortSignal.timeout(1800) });
       if (sr.ok) {
@@ -2076,28 +2076,30 @@ app.get('/api/market/stock', requireAuth, async (req, res) => {
       if (Number.isFinite(price) && price > 0) {
         const pct = Number.isFinite(prevClose) && prevClose > 0 ? Math.round(((price - prevClose) / prevClose) * 10000) / 100 : cfg.changePct;
         const closes = (json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close || []).filter((n) => Number.isFinite(n)).slice(-12);
-        return res.json({
-          symbol: cfg.symbol,
-          shortTicker: cfg.shortTicker,
-          companyName: meta.longName || meta.shortName || cfg.companyName,
-          currency: meta.currency || cfg.currency,
-          price: Math.round(price * 100) / 100,
-          changePct: pct,
-          trendPoints: closes.length >= 4 ? closes : [price * 0.992, price * 0.995, price * 0.998, price],
-          demandRateUnitsPerHr: demandRate,
-          demandSurgePct: plantDemandSurgePct,
-          supplyRateUnitsPerHr: supplyRate,
-          supplyTrendPct,
-          top10: TOP_10_STOCKS.map((s) => ({ symbol: s.symbol, companyName: s.companyName })),
-          feedMode: 'Live Market Feed',
-          isSimulated: false,
-          updatedAt: new Date().toISOString(),
-        });
+        return {
+          cfg,
+          quote: {
+            symbol: cfg.symbol,
+            shortTicker: cfg.shortTicker,
+            companyName: meta.longName || meta.shortName || cfg.companyName,
+            currency: meta.currency || cfg.currency,
+            price: Math.round(price * 100) / 100,
+            changePct: pct,
+            trendPoints: closes.length >= 4 ? closes : [price * 0.992, price * 0.995, price * 0.998, price],
+            demandRateUnitsPerHr: demandRate,
+            demandSurgePct: plantDemandSurgePct,
+            supplyRateUnitsPerHr: supplyRate,
+            supplyTrendPct,
+            top10: TOP_10_STOCKS.map((s) => ({ symbol: s.symbol, companyName: s.companyName })),
+            feedMode: 'Live Market Feed',
+            isSimulated: false,
+            updatedAt: new Date().toISOString(),
+          },
+        };
       }
     }
   } catch (_) {}
 
-  // Smooth deterministic live-updating fallback clearly labeled "Simulated Live Feed"
   const t = Date.now() / 6000;
   const wave = Math.sin(t) * 0.0045 + Math.cos(t * 0.43) * 0.0025;
   const price = Math.round(cfg.basePrice * (1 + wave) * 100) / 100;
@@ -2107,24 +2109,53 @@ app.get('/api/market/stock', requireAuth, async (req, res) => {
     return Math.round(cfg.basePrice * (1 + w) * 100) / 100;
   });
 
-  return res.json({
-    symbol: cfg.symbol,
-    shortTicker: cfg.shortTicker,
-    companyName: cfg.companyName,
-    currency: cfg.currency,
-    price,
-    changePct,
-    trendPoints,
-    demandRateUnitsPerHr: demandRate,
-    demandSurgePct: plantDemandSurgePct,
-    supplyRateUnitsPerHr: supplyRate,
-    supplyTrendPct,
-    top10: TOP_10_STOCKS.map((s) => ({ symbol: s.symbol, companyName: s.companyName })),
-    feedMode: 'Simulated Live Feed',
-    isSimulated: true,
-    updatedAt: new Date().toISOString(),
-  });
+  return {
+    cfg,
+    quote: {
+      symbol: cfg.symbol,
+      shortTicker: cfg.shortTicker,
+      companyName: cfg.companyName,
+      currency: cfg.currency,
+      price,
+      changePct,
+      trendPoints,
+      demandRateUnitsPerHr: demandRate,
+      demandSurgePct: plantDemandSurgePct,
+      supplyRateUnitsPerHr: supplyRate,
+      supplyTrendPct,
+      top10: TOP_10_STOCKS.map((s) => ({ symbol: s.symbol, companyName: s.companyName })),
+      feedMode: 'Simulated Live Feed',
+      isSimulated: true,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+app.get('/api/market/stock', requireAuth, async (req, res) => {
+  const rawQuery = String(req.query.q || req.query.symbol || 'AAPL').trim();
+  const state = await store.getFactoryState(req.user.factory_code);
+  const { quote } = await fetchLiveOrSimulatedMarketQuote(rawQuery, state);
+  return res.json(quote);
 });
+
+async function handleCompanyForecastRequest(req, res) {
+  const companyQuery = String(req.body?.companyQuery || req.body?.symbol || req.query?.q || req.query?.symbol || 'NVDA').trim();
+  const state = await store.getFactoryState(req.user.factory_code);
+  const fullRoster = await store.listPersonnelRoster(req.user.factory_code, state);
+  const { cfg, quote } = await fetchLiveOrSimulatedMarketQuote(companyQuery, state);
+  const forecast = generateCompany20DayForecast({
+    companyConfig: cfg,
+    marketQuote: quote,
+    state,
+    registeredPersonnel: fullRoster,
+  });
+  state.companyForecast = forecast;
+  await store.saveFactoryState(req.user.factory_code, state);
+  return res.json({ ok: true, forecast, marketQuote: quote });
+}
+
+app.post('/api/predictions/company-forecast', requireAuth, requireRole('manager', 'supervisor'), handleCompanyForecastRequest);
+app.get('/api/predictions/company-forecast', requireAuth, requireRole('manager', 'supervisor'), handleCompanyForecastRequest);
 
 // =========================================================================
 // TEAM ROSTER / NEW JOINERS (Manager & Supervisor Only)
