@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const { StorageManager, verifyPassword, DEMO_SPECIALIST_WORKERS, getDefaultDemoMachines } = require('./store');
-const { CSV_TEMPLATE, MACHINE_FLEET_TEMPLATE, WORKER_ROSTER_TEMPLATE, parseCsvDataset, serializeValidatedCsv, parseMachineFleetFile, parseWorkerRosterFile } = require('./engines/csvParser');
+const { CSV_TEMPLATE, MACHINE_FLEET_TEMPLATE, WORKER_ROSTER_TEMPLATE, isMachineOperationalStatus, inferSpecialtyFromMachine, parseCsvDataset, serializeValidatedCsv, parseMachineFleetFile, parseWorkerRosterFile } = require('./engines/csvParser');
 const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./engines/riskEngine');
 const { generateExplanation, fetchAiLiveDemandRate, normalizeRoleKey } = require('./engines/aiEngine');
 const {
@@ -16,6 +16,8 @@ const {
   assignWorkerBySkillToFleet,
   reconcileWorkersWithMachines,
   computeWorkerMismatchInfo,
+  computeFleetStatusSummary,
+  dispatchFleetFaultsBySkill,
 } = require('./engines/autonomousEngine');
 const { SCENARIOS } = require('./engines/scenarios');
 
@@ -63,7 +65,7 @@ function broadcastFactoryUpdate(factoryCode, eventType = 'state_updated', state 
     factoryCode,
     updatedAt: new Date().toISOString(),
     machinesTotal: state ? (state.machines || []).length : undefined,
-    offlineCount: state ? (state.machines || []).filter((m) => m.operationalStatus !== 'Online').length : undefined,
+    offlineCount: state ? (state.machines || []).filter((m) => !isMachineOperationalStatus(m.operationalStatus)).length : undefined,
     openEscalationsCount: state ? (state.escalations || []).filter((e) => e.status !== 'Resolved').length : undefined,
   });
   for (const res of clients) {
@@ -694,27 +696,72 @@ app.get('/api/state', requireAuth, async (req, res) => {
 
   const fullRoster = await store.listPersonnelRoster(factoryCode, state);
   const workerMismatch = computeWorkerMismatchInfo(state, fullRoster);
+  const statusSummary = computeFleetStatusSummary(state.machines || []);
 
   // Worker RBAC view: hides factory-wide financial analytics & management reports
   if (req.user.role === 'worker') {
     const empId = req.user.employee_id;
-    const workerProfile =
+    const rawWorkerProfile =
       (state.workers || []).find((w) => w.employeeId.toLowerCase() === String(empId || '').toLowerCase()) || {
         employeeId: empId,
         fullName: req.user.full_name,
-        skill: (req.user.skills && req.user.skills[0]) || 'Fabricator',
+        skill: (req.user.skills && req.user.skills[0]) || 'Mechanical Technician',
         qualification: 'Certified Operator',
         sector: req.user.sector || 'Sector A — Fabrication',
         site: 'Site A',
         shift: req.user.shift || 'Day',
         availability: 'Available',
         attendance: 'Present',
-        assignedMachineId: (state.machines && state.machines[0]?.id) || 'M-201',
+        assignedMachineId: null,
         assignedTaskId: null,
       };
+    const workerRoleKey = normalizeRoleKey(rawWorkerProfile.skill);
+    const matchingDispatches = (state.workerDispatches || []).filter(
+      (d) =>
+        String(d.assignedWorkerId || '').toLowerCase() === String(rawWorkerProfile.employeeId || '').toLowerCase() ||
+        (d.broadcastToRole &&
+          d.status === 'Pending' &&
+          d.targetRole === workerRoleKey &&
+          !(d.declinedByIds || []).some((id) => String(id).toLowerCase() === String(rawWorkerProfile.employeeId || '').toLowerCase()))
+    );
+    const matchedDispatchMachineIds = new Set(matchingDispatches.map((d) => String(d.machineId || '').toLowerCase()));
 
-    const assignedMachine = (state.machines || []).find((m) => m.id === workerProfile.assignedMachineId) || null;
-    const workerRoleKey = normalizeRoleKey(workerProfile.skill);
+    const mapWorkerMachine = (m, idx) => ({
+      machineNumber: m.machineNumber || idx + 1,
+      id: m.id,
+      name: m.name,
+      sector: m.sector,
+      processType: m.processType,
+      capabilities: m.capabilities || null,
+      operationalStatus: m.operationalStatus,
+      isOperational: isMachineOperationalStatus(m.operationalStatus),
+      requiredSpecialty: m.requiredSpecialty || (!isMachineOperationalStatus(m.operationalStatus) ? inferSpecialtyFromMachine(m) : null),
+      lastIssue: m.lastIssue || null,
+      workloadUnits: m.workloadUnits,
+      capacityUnits: m.capacityUnits,
+      assignedMembers: m.assignedMembers,
+    });
+
+    const mappedAllMachines = (state.machines || []).map(mapWorkerMachine);
+    const matchedMachines = mappedAllMachines.filter((m) => {
+      const assignedToMe = (m.assignedMembers || []).some(
+        (id) => String(id || '').toLowerCase() === String(empId || '').toLowerCase()
+      );
+      if (assignedToMe || matchedDispatchMachineIds.has(String(m.id || '').toLowerCase())) return true;
+      if (!m.isOperational && m.requiredSpecialty && normalizeRoleKey(m.requiredSpecialty) === workerRoleKey) return true;
+      return false;
+    });
+
+    const workerProfile = {
+      ...rawWorkerProfile,
+      assignedMachineId:
+        (rawWorkerProfile.assignedMachineId &&
+          matchedMachines.some((m) => m.id === rawWorkerProfile.assignedMachineId))
+          ? rawWorkerProfile.assignedMachineId
+          : (matchedMachines[0]?.id || rawWorkerProfile.assignedMachineId || 'Standby (Skill Pool)'),
+    };
+
+    const assignedMachine = (state.machines || []).find((m) => m.id === workerProfile.assignedMachineId) || matchedMachines[0] || null;
     const matchesWorkerRole = (item) => {
       if (item.targetEmployeeIds && item.targetEmployeeIds.some((id) => String(id).toLowerCase() === String(workerProfile.employeeId || '').toLowerCase())) {
         return true;
@@ -741,15 +788,6 @@ app.get('/api/state', requireAuth, async (req, res) => {
         a.actionId === workerProfile.assignedTaskId
     );
 
-    const matchingDispatches = (state.workerDispatches || []).filter(
-      (d) =>
-        String(d.assignedWorkerId || '').toLowerCase() === String(workerProfile.employeeId || '').toLowerCase() ||
-        (d.broadcastToRole &&
-          d.status === 'Pending' &&
-          d.targetRole === workerRoleKey &&
-          !(d.declinedByIds || []).some((id) => String(id).toLowerCase() === String(workerProfile.employeeId || '').toLowerCase()))
-    );
-
     return res.json({
       user: sanitizeUser(req.user),
       storage: store.getStatus(),
@@ -760,23 +798,13 @@ app.get('/api/state', requireAuth, async (req, res) => {
         assignedMachine,
         activeShift: state.activeShift || 'Day',
         fleetMeta: state.fleetMeta || { isCustom: false, modeLabel: 'Default Demo Data — Sample Fleet', machineCount: (state.machines || []).length },
+        statusSummary,
         workerMeta: state.workerMeta || { isCustom: false, modeLabel: 'Current Registered Database Workers' },
         workerMismatch,
         registeredWorkersCount: fullRoster.filter((p) => p.role === 'worker').length,
         nextMachineNumber: (state.machines || []).length + 1,
-        machines: (state.machines || []).map((m, idx) => ({
-          machineNumber: m.machineNumber || idx + 1,
-          id: m.id,
-          name: m.name,
-          sector: m.sector,
-          processType: m.processType,
-          capabilities: m.capabilities || null,
-          operationalStatus: m.operationalStatus,
-          lastIssue: m.lastIssue || null,
-          workloadUnits: m.workloadUnits,
-          capacityUnits: m.capacityUnits,
-          assignedMembers: m.assignedMembers,
-        })),
+        matchedMachines,
+        machines: mappedAllMachines,
         reportedIncidents: (state.machineIncidents || []).filter(
           (inc) => inc.reportedBy === workerProfile.employeeId || inc.machineId === workerProfile.assignedMachineId
         ),
@@ -818,6 +846,8 @@ app.get('/api/state', requireAuth, async (req, res) => {
       processType: m.processType,
       capabilities: m.capabilities || null,
       operationalStatus: m.operationalStatus,
+      isOperational: isMachineOperationalStatus(m.operationalStatus),
+      requiredSpecialty: m.requiredSpecialty || (!isMachineOperationalStatus(m.operationalStatus) ? inferSpecialtyFromMachine(m) : null),
       assignedWorkerCount: (m.assignedMembers || []).length,
       assignedMembers: m.assignedMembers || [],
       assignedMemberNames: (m.assignedMembers || []).map((id) => workerMap.get(id)?.fullName || id),
@@ -841,6 +871,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
     thresholds: state.thresholds,
     uploadedDatasetMeta: state.uploadedDatasetMeta,
     fleetMeta: state.fleetMeta || { isCustom: false, modeLabel: 'Default Demo Data — Sample Fleet', machineCount: (state.machines || []).length },
+    statusSummary,
     workerMeta: state.workerMeta || { isCustom: false, modeLabel: 'Current Registered Database Workers' },
     workerMismatch,
     registeredWorkers: fullRoster.filter((p) => p.role === 'worker'),
@@ -2005,8 +2036,8 @@ app.get('/api/market/stock', requireAuth, async (req, res) => {
   const plantDemandSurgePct = state.liveDemandRate?.surgePct ?? 17.4;
 
   // Compute live plant Supply vs Demand rates blended with company telemetry
-  const onlineMachines = (state.machines || []).filter((m) => m.operationalStatus === 'Online').length;
-  const totalCapUnits = (state.machines || []).filter((m) => m.operationalStatus === 'Online').reduce((s, m) => s + Number(m.capacityUnits || 100), 0);
+  const onlineMachines = (state.machines || []).filter((m) => isMachineOperationalStatus(m.operationalStatus)).length;
+  const totalCapUnits = (state.machines || []).filter((m) => isMachineOperationalStatus(m.operationalStatus)).reduce((s, m) => s + Number(m.capacityUnits || 100), 0);
   const baseSupplyRate = Math.max(24, Math.round(totalCapUnits / 36));
   const demandRate = Math.round(((plantDemandRate * 0.55) + (cfg.demandBias * 0.45)) * 10) / 10;
   const supplyRate = Math.round(((baseSupplyRate * 0.55) + (cfg.supplyBias * 0.45)) * 10) / 10;
@@ -2438,13 +2469,19 @@ app.post('/api/fleet/upload', requireAuth, requireRole('manager', 'supervisor'),
     uploadedAt: now,
     uploadedBy: actor,
   };
+  const fullRoster = await store.listPersonnelRoster(req.user.factory_code, state);
+  const dispatchSummary = dispatchFleetFaultsBySkill(state, {
+    uploadedBy: actor,
+    filename,
+    registeredPersonnel: fullRoster,
+  });
   if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
   state.managerNotifications.unshift({
     id: `MNF-FLT-${Date.now().toString().slice(-5)}`,
     type: 'CUSTOM_FLEET_ACTIVATED',
     severity: 'Nominal',
     title: `Custom Company Fleet Active: ${parsed.machines.length} Machines (${filename})`,
-    message: `${actor} replaced the sample fleet with ${parsed.machines.length} custom company machine(s) from "${filename}". All dashboards & AI Chatbot synced in real time.`,
+    message: `${actor} replaced the sample fleet with ${parsed.machines.length} custom company machine(s) from "${filename}". Routed ${dispatchSummary.dispatchedCount} non-operational unit(s) strictly by specialty.`,
     verified: true,
     createdAt: now,
   });
@@ -2456,13 +2493,15 @@ app.post('/api/fleet/upload', requireAuth, requireRole('manager', 'supervisor'),
     actorRole: req.user.role,
     actorLabel: req.user.email || req.user.employee_id,
     eventType: 'CUSTOM_FLEET_UPLOADED',
-    details: { filename, machineCount: parsed.machines.length, format: parsed.format },
+    details: { filename, machineCount: parsed.machines.length, format: parsed.format, dispatchedCount: dispatchSummary.dispatchedCount },
   });
 
   return res.json({
     ok: true,
     fleetMeta: state.fleetMeta,
     machinesCount: state.machines.length,
+    statusSummary: dispatchSummary.statusSummary,
+    dispatchSummary,
     machines: state.machines,
   });
 });
@@ -2472,6 +2511,9 @@ app.post('/api/fleet/reset', requireAuth, requireRole('manager', 'supervisor'), 
   const now = new Date().toISOString();
   const defaults = getDefaultDemoMachines(req.user.factory_code);
   state.machines = defaults;
+  state.workerDispatches = (state.workerDispatches || []).filter((d) => d.source !== 'CSV_FLEET_AUTO_DISPATCH');
+  state.roleNotifications = (state.roleNotifications || []).filter((n) => n.source !== 'CSV_FLEET_AUTO_DISPATCH');
+  state.notifications = (state.notifications || []).filter((n) => n.source !== 'CSV_FLEET_AUTO_DISPATCH');
   state.fleetMeta = {
     isCustom: false,
     modeLabel: 'Default Demo Data — Sample Fleet',
@@ -2596,6 +2638,15 @@ app.post('/api/workers/upload', requireAuth, requireRole('manager', 'supervisor'
   const uploadedIds = new Set(parsed.workers.map((w) => w.employeeId.toLowerCase()));
   const targetWorkers = (state.workers || []).filter((w) => uploadedIds.has(w.employeeId.toLowerCase()));
   const assignments = reconcileWorkersWithMachines(state, targetWorkers);
+  const preRoster = await store.listPersonnelRoster(req.user.factory_code, state);
+  if ((state.machines || []).some((m) => !isMachineOperationalStatus(m.operationalStatus))) {
+    dispatchFleetFaultsBySkill(state, {
+      uploadedBy: actor,
+      filename,
+      registeredPersonnel: preRoster,
+      preserveAccepted: true,
+    });
+  }
 
   const now = new Date().toISOString();
   if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];

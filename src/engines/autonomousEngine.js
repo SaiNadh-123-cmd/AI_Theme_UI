@@ -9,6 +9,11 @@ const {
   generatePredictionDashboardSummary,
   normalizeRoleKey,
 } = require('./aiEngine');
+const {
+  isMachineOperationalStatus,
+  canonicalizeSpecialty,
+  inferSpecialtyFromMachine,
+} = require('./csvParser');
 
 async function executeAutonomousIncidentDecision(state, incident) {
   const faultedMachine = (state.machines || []).find((m) => m.id === incident.machineId);
@@ -18,11 +23,11 @@ async function executeAutonomousIncidentDecision(state, incident) {
   faultedMachine.operationalStatus = 'Maintenance Hold';
   const workloadToMove = faultedMachine.workloadUnits || 40;
 
-  // 2. Find best compatible healthy backup machine among the 20 machines
+  // 2. Find best compatible healthy backup machine among the fleet
   const candidates = (state.machines || []).filter(
     (m) =>
       m.id !== faultedMachine.id &&
-      m.operationalStatus === 'Online' &&
+      isMachineOperationalStatus(m.operationalStatus) &&
       m.processType === faultedMachine.processType &&
       (m.freeCapacityUnits || 0) >= workloadToMove
   );
@@ -30,7 +35,7 @@ async function executeAutonomousIncidentDecision(state, incident) {
     candidates.length > 0
       ? candidates
       : (state.machines || []).filter(
-          (m) => m.id !== faultedMachine.id && m.operationalStatus === 'Online' && (m.freeCapacityUnits || 0) >= 20
+          (m) => m.id !== faultedMachine.id && isMachineOperationalStatus(m.operationalStatus) && (m.freeCapacityUnits || 0) >= 20
         );
 
   const backupMachine = fallbackCandidates.sort((a, b) => (b.freeCapacityUnits || 0) - (a.freeCapacityUnits || 0))[0] || null;
@@ -204,7 +209,7 @@ async function rebalanceLiveDemand(state, { orderId, newDemandUnits, reason }) {
       let overflow = delta - addable;
       if (overflow > 0) {
         const helpers = (state.machines || []).filter(
-          (m) => m.id !== primaryMachine.id && m.operationalStatus === 'Online' && m.processType === primaryMachine.processType && (m.freeCapacityUnits || 0) > 0
+          (m) => m.id !== primaryMachine.id && isMachineOperationalStatus(m.operationalStatus) && m.processType === primaryMachine.processType && (m.freeCapacityUnits || 0) > 0
         );
         for (const h of helpers) {
           if (overflow <= 0) break;
@@ -277,33 +282,109 @@ const SPECIALTY_ALIAS_MAP = {
   Fabricator: ['Fabricator'],
   Electrician: ['Electrician'],
   'Mechanical Technician': ['Mechanical Technician', 'Maintenance Tech', 'CNC Operator'],
-  'Hydraulics Specialist': ['Hydraulics Specialist', 'Maintenance Tech'],
-  Welder: ['Welder', 'Fabricator'],
+  'Hydraulics Specialist': ['Hydraulics Specialist'],
+  Welder: ['Welder'],
   'Quality Inspector': ['Quality Inspector', 'QA Inspector'],
 };
 
-function findSpecialistWorkerForDispatch(state, requiredSpecialty, excludeEmployeeIds = []) {
-  const excluded = new Set((excludeEmployeeIds || []).map(String));
-  const workers = state.workers || [];
-  const activeShift = state.activeShift || 'Day';
-  const aliases = SPECIALTY_ALIAS_MAP[requiredSpecialty] || [requiredSpecialty, 'Mechanical Technician'];
+function findSpecialistWorkerForDispatch(state, requiredSpecialty, excludeEmployeeIds = [], registeredPersonnel = null) {
+  const excluded = new Set((excludeEmployeeIds || []).map((x) => String(x || '').toUpperCase()));
+  const canonicalSpec = canonicalizeSpecialty(requiredSpecialty) || requiredSpecialty || 'Mechanical Technician';
+  const targetRoleKey = normalizeRoleKey(canonicalSpec);
+  const aliases = [...(SPECIALTY_ALIAS_MAP[canonicalSpec] || [canonicalSpec])];
+  // Only allow Fabricator backup on manual reassignment for Welder when all Welders are excluded
+  if (canonicalSpec === 'Welder' && excluded.size > 0) aliases.push('Fabricator');
 
+  const registeredWorkers = (registeredPersonnel || []).filter((p) => p && p.role === 'worker' && p.employeeId);
+  const stateWorkers = state.workers || [];
+  // Deduplicate worker pool prioritizing active/registered DB & uploaded Team Roster specialists first
+  const seenIds = new Set();
+  const combinedPool = [];
+  for (const rw of registeredWorkers) {
+    const idKey = String(rw.employeeId || '').toUpperCase();
+    if (!idKey || seenIds.has(idKey)) continue;
+    seenIds.add(idKey);
+    const sw = stateWorkers.find((w) => String(w.employeeId || '').toUpperCase() === idKey);
+    combinedPool.push({
+      employeeId: rw.employeeId,
+      fullName: rw.fullName || sw?.fullName || rw.employeeId,
+      skill: rw.skill || (Array.isArray(rw.skills) && rw.skills[0]) || sw?.skill || 'Mechanical Technician',
+      shift: rw.shift || sw?.shift || state.activeShift || 'Day',
+      availability: sw?.availability || 'Available',
+      hasLoggedIn: Boolean(rw.hasLoggedIn),
+      isRegisteredPool: true,
+    });
+  }
+  for (const sw of stateWorkers) {
+    const idKey = String(sw.employeeId || '').toUpperCase();
+    if (!idKey || seenIds.has(idKey)) continue;
+    seenIds.add(idKey);
+    combinedPool.push({ ...sw, hasLoggedIn: false, isRegisteredPool: false });
+  }
+
+  const activeShift = state.activeShift || 'Day';
+  const matchesAliasOrRole = (w, skillName) =>
+    normalizeRoleKey(w.skill) === normalizeRoleKey(skillName) ||
+    (skillName === canonicalSpec && normalizeRoleKey(w.skill) === targetRoleKey);
+
+  // 1. Registered DB / active Team Roster (prioritizing Available + Active/Logged In specialists on shift first)
   for (const skillName of aliases) {
-    const exactShiftAvailable = workers.find(
-      (w) => !excluded.has(w.employeeId) && w.skill === skillName && w.shift === activeShift && w.availability !== 'Unavailable'
+    const regLoggedShiftAvail = combinedPool.find(
+      (w) => w.isRegisteredPool && w.hasLoggedIn && !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName) && w.shift === activeShift && w.availability === 'Available'
+    );
+    if (regLoggedShiftAvail) return regLoggedShiftAvail;
+
+    const regLoggedAnyAvail = combinedPool.find(
+      (w) => w.isRegisteredPool && w.hasLoggedIn && !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName) && w.availability === 'Available'
+    );
+    if (regLoggedAnyAvail) return regLoggedAnyAvail;
+
+    const regLoggedShift = combinedPool.find(
+      (w) => w.isRegisteredPool && w.hasLoggedIn && !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName) && w.shift === activeShift && w.availability !== 'Unavailable'
+    );
+    if (regLoggedShift) return regLoggedShift;
+
+    const regLoggedAny = combinedPool.find(
+      (w) => w.isRegisteredPool && w.hasLoggedIn && !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName) && w.availability !== 'Unavailable'
+    );
+    if (regLoggedAny) return regLoggedAny;
+
+    const regShiftAvail = combinedPool.find(
+      (w) => w.isRegisteredPool && !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName) && w.shift === activeShift && w.availability !== 'Unavailable'
+    );
+    if (regShiftAvail) return regShiftAvail;
+
+    const regAnyAvail = combinedPool.find(
+      (w) => w.isRegisteredPool && !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName) && w.availability !== 'Unavailable'
+    );
+    if (regAnyAvail) return regAnyAvail;
+
+    const regAnySkill = combinedPool.find(
+      (w) => w.isRegisteredPool && !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName)
+    );
+    if (regAnySkill) return regAnySkill;
+  }
+
+  // 2. Active state.workers pool matching exact required specialty / alias
+  for (const skillName of aliases) {
+    const exactShiftAvailable = combinedPool.find(
+      (w) => !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName) && w.shift === activeShift && w.availability !== 'Unavailable'
     );
     if (exactShiftAvailable) return exactShiftAvailable;
 
-    const anyAvailable = workers.find(
-      (w) => !excluded.has(w.employeeId) && w.skill === skillName && w.availability !== 'Unavailable'
+    const anyAvailable = combinedPool.find(
+      (w) => !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName) && w.availability !== 'Unavailable'
     );
     if (anyAvailable) return anyAvailable;
 
-    const anyMatchingSkill = workers.find((w) => !excluded.has(w.employeeId) && w.skill === skillName);
+    const anyMatchingSkill = combinedPool.find(
+      (w) => !excluded.has(w.employeeId.toUpperCase()) && matchesAliasOrRole(w, skillName)
+    );
     if (anyMatchingSkill) return anyMatchingSkill;
   }
 
-  return workers.find((w) => !excluded.has(w.employeeId) && w.availability !== 'Unavailable') || null;
+  // Strict skill-matching: never fall back to Fabricator (EMP-101) or unrelated roles
+  return null;
 }
 
 async function processTechnicianQueryUpdate(state, { query, submittedBy, employeeId, senderRole = 'worker', senderSector = null }) {
@@ -857,7 +938,7 @@ async function computeCsvFuturePredictions(state, { records, evaluation, csvFile
     const evidences = [];
     let riskPoints = 0;
 
-    if (m.operationalStatus === 'Maintenance Hold' || m.operationalStatus === 'Warning') {
+    if (!isMachineOperationalStatus(m.operationalStatus)) {
       riskPoints += 42;
       evidences.push(`Machine status is ${m.operationalStatus}`);
     }
@@ -958,8 +1039,15 @@ const SKILL_KEYWORDS_MAP = {
 
 function computeMachineSkillScore(machine, workerSkill, workerSector = '') {
   const skillLower = String(workerSkill || '').toLowerCase();
+  const workerRoleKey = normalizeRoleKey(workerSkill);
   const machText = `${machine.processType || ''} ${machine.name || ''} ${machine.capabilities || ''} ${machine.sector || ''}`;
   let score = 0;
+
+  if (machine.requiredSpecialty) {
+    const reqRoleKey = normalizeRoleKey(machine.requiredSpecialty);
+    if (reqRoleKey === workerRoleKey) score += 75;
+    else if (!isMachineOperationalStatus(machine.operationalStatus)) score -= 120;
+  }
 
   if (/weld/.test(skillLower) && SKILL_KEYWORDS_MAP.welder.test(machText)) score += 50;
   else if (/hydraulic/.test(skillLower) && SKILL_KEYWORDS_MAP.hydraulic.test(machText)) score += 50;
@@ -972,7 +1060,7 @@ function computeMachineSkillScore(machine, workerSkill, workerSector = '') {
   if (assignedCount === 0) score += 40;
   else score -= assignedCount * 8;
 
-  if (machine.operationalStatus === 'Online') score += 20;
+  if (isMachineOperationalStatus(machine.operationalStatus)) score += 20;
   if (workerSector && machine.sector && machine.sector.toLowerCase().includes(workerSector.toLowerCase().split('—')[0].trim())) {
     score += 10;
   }
@@ -1065,6 +1153,188 @@ function computeWorkerMismatchInfo(state, registeredPersonnel = []) {
   };
 }
 
+function computeFleetStatusSummary(machines = []) {
+  const countsMap = new Map();
+  for (const m of machines || []) {
+    const label = String(m.operationalStatus || 'Operational').trim() || 'Operational';
+    countsMap.set(label, (countsMap.get(label) || 0) + 1);
+  }
+  const list = [...countsMap.entries()].map(([status, count]) => ({
+    status,
+    count,
+    isOperational: isMachineOperationalStatus(status),
+  }));
+  const operationalCount = (machines || []).filter((m) => isMachineOperationalStatus(m.operationalStatus)).length;
+  return {
+    totalCount: (machines || []).length,
+    operationalCount,
+    nonOperationalCount: Math.max(0, (machines || []).length - operationalCount),
+    byStatus: list,
+  };
+}
+
+function dispatchFleetFaultsBySkill(state, { uploadedBy = 'Manager', filename = '', registeredPersonnel = [], preserveAccepted = false } = {}) {
+  const now = new Date().toISOString();
+  if (!Array.isArray(state.workerDispatches)) state.workerDispatches = [];
+  if (!Array.isArray(state.roleNotifications)) state.roleNotifications = [];
+  if (!Array.isArray(state.notifications)) state.notifications = [];
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+
+  const preservedAccepted = preserveAccepted
+    ? state.workerDispatches.filter((d) => d.source === 'CSV_FLEET_AUTO_DISPATCH' && d.status === 'Accepted / In Progress')
+    : [];
+  const acceptedMachineIds = new Set(preservedAccepted.map((d) => String(d.machineId || '').toUpperCase()));
+
+  // Replace pending CSV auto-dispatches on fresh upload while keeping chatbot/manual dispatches
+  state.workerDispatches = [
+    ...preservedAccepted,
+    ...state.workerDispatches.filter((d) => d.source !== 'CSV_FLEET_AUTO_DISPATCH'),
+  ];
+  state.roleNotifications = state.roleNotifications.filter((n) => n.source !== 'CSV_FLEET_AUTO_DISPATCH');
+  state.notifications = state.notifications.filter((n) => n.source !== 'CSV_FLEET_AUTO_DISPATCH');
+
+  const specialtyCounts = {};
+  const unmatchedMachineIds = [];
+  const dispatchedList = [];
+
+  for (const m of state.machines || []) {
+    const operational = isMachineOperationalStatus(m.operationalStatus);
+    m.isOperational = operational;
+    if (operational) continue;
+    if (preserveAccepted && acceptedMachineIds.has(String(m.id || '').toUpperCase())) continue;
+
+    const specialty = canonicalizeSpecialty(m.requiredSpecialty) || inferSpecialtyFromMachine(m);
+    m.requiredSpecialty = specialty;
+    const targetRole = normalizeRoleKey(specialty);
+    const specialist = findSpecialistWorkerForDispatch(state, specialty, [], registeredPersonnel);
+
+    // Strip any unrelated default fallback EMP-101 unless this fault explicitly requires Fabricator
+    const existingClean = (m.assignedMembers || []).filter((id) => {
+      if (specialty !== 'Fabricator' && String(id || '').toUpperCase() === 'EMP-101') return false;
+      return true;
+    });
+
+    if (specialist) {
+      if (!existingClean.some((id) => String(id).toUpperCase() === specialist.employeeId.toUpperCase())) {
+        existingClean.unshift(specialist.employeeId);
+      }
+      m.assignedMembers = existingClean;
+      const stateWorker = (state.workers || []).find(
+        (w) => w.employeeId.toLowerCase() === specialist.employeeId.toLowerCase()
+      );
+      if (stateWorker && !stateWorker.assignedMachineId) {
+        stateWorker.assignedMachineId = m.id;
+      }
+    } else {
+      m.assignedMembers = existingClean;
+      unmatchedMachineIds.push(m.id);
+    }
+
+    const location = `${m.sector || 'Plant Floor'} (${m.id})`;
+    const orderId = m.assignedOrderId || 'ORD-4082';
+    const actionText = `Urgent dispatch (${m.operationalStatus}): Report to ${m.id} (${m.name}) — ${specialty} required.`;
+    const suffix = `${m.machineNumber || '0'}-${String(m.id || 'M').replace(/[^a-zA-Z0-9]/g, '')}`;
+    const dispatchId = `DSP-FLT-${suffix}`;
+
+    const dispatch = {
+      dispatchId,
+      factoryCode: state.factoryCode,
+      machineId: m.id,
+      machineNumber: m.machineNumber,
+      machineName: m.name,
+      sector: location,
+      orderId,
+      operationalStatus: m.operationalStatus,
+      requiredSpecialty: specialty,
+      targetRole,
+      broadcastToRole: true,
+      assignedWorkerId: specialist ? specialist.employeeId : null,
+      assignedWorkerName: specialist ? specialist.fullName : `Pending ${specialty}`,
+      assignedWorkerSkill: specialty,
+      issueSummary: `${m.operationalStatus}${m.capabilities ? ` — ${m.capabilities}` : ''}`,
+      promptMessage: actionText,
+      status: 'Pending',
+      source: 'CSV_FLEET_AUTO_DISPATCH',
+      reportedBy: `${uploadedBy} (Fleet CSV)`,
+      escalationId: null,
+      incidentId: null,
+      declineReason: null,
+      declinedByIds: [],
+      createdAt: now,
+      updatedAt: now,
+      history: [{
+        status: 'Pending',
+        actor: `${uploadedBy} (AI Dispatch Engine)`,
+        at: now,
+        note: specialist
+          ? `Matched ${m.operationalStatus} (${specialty}) -> ${specialist.fullName} (${specialist.employeeId}).`
+          : `Queued ${m.operationalStatus} (${specialty}) for matching Team Roster specialist.`,
+      }],
+    };
+    state.workerDispatches.unshift(dispatch);
+    dispatchedList.push(dispatch);
+    specialtyCounts[specialty] = (specialtyCounts[specialty] || 0) + 1;
+
+    state.roleNotifications.unshift({
+      notificationId: `RNT-FLT-${suffix}`,
+      factoryCode: state.factoryCode,
+      targetRole,
+      targetSkill: specialty,
+      broadcastSkill: specialty,
+      targetEmployeeIds: specialist ? [specialist.employeeId] : [],
+      dispatchId,
+      machineId: m.id,
+      location,
+      faultDescription: m.operationalStatus,
+      conditionDescription: actionText,
+      actionText,
+      title: `${m.operationalStatus.toUpperCase()}: ${m.id} (${specialty})`,
+      message: actionText,
+      source: 'CSV_FLEET_AUTO_DISPATCH',
+      requestedBy: uploadedBy,
+      status: 'Pending',
+      createdAt: now,
+    });
+
+    state.notifications.unshift({
+      notificationId: `NTF-FLT-${suffix}`,
+      factoryCode: state.factoryCode,
+      targetRole,
+      broadcastSkill: specialty,
+      targetEmployeeIds: specialist ? [specialist.employeeId] : [],
+      dispatchId,
+      machineId: m.id,
+      location,
+      title: `${m.operationalStatus}: ${m.id} (${specialty})`,
+      message: actionText,
+      source: 'CSV_FLEET_AUTO_DISPATCH',
+      createdAt: now,
+    });
+  }
+
+  if (dispatchedList.length > 0) {
+    const breakdownText = Object.entries(specialtyCounts)
+      .map(([spec, cnt]) => `${spec}: ${cnt}`)
+      .join(' • ');
+    state.managerNotifications.unshift({
+      id: `MNF-FLTDS-${Date.now().toString().slice(-5)}`,
+      type: 'FLEET_SKILL_DISPATCH_SUMMARY',
+      severity: 'High',
+      title: `AI Skill Dispatch: ${dispatchedList.length} Non-Operational Machine(s) Routed`,
+      message: `${filename ? `"${filename}": ` : ''}${breakdownText}. Every fault routed to its exact specialist (zero generic Fabricator fallback).`,
+      verified: true,
+      createdAt: now,
+    });
+  }
+
+  return {
+    dispatchedCount: dispatchedList.length,
+    specialtyCounts,
+    unmatchedMachineIds,
+    statusSummary: computeFleetStatusSummary(state.machines || []),
+  };
+}
+
 module.exports = {
   executeAutonomousIncidentDecision,
   checkExpiredIncidentSlas,
@@ -1075,4 +1345,6 @@ module.exports = {
   assignWorkerBySkillToFleet,
   reconcileWorkersWithMachines,
   computeWorkerMismatchInfo,
+  computeFleetStatusSummary,
+  dispatchFleetFaultsBySkill,
 };

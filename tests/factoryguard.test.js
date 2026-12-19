@@ -1096,3 +1096,145 @@ test('15. Worker Roster Upload (CSV & JSON), Current DB Workers Fallback, Mismat
   assert.equal(rstRes.body.machinesCount, 20);
 });
 
+test('16. Dynamic CSV Status Recognition (40 Machines) & Strict Skill-Matched Dispatch (Zero Fabricator Fallback)', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  // Build 40-machine realistic plant CSV with Operational, Under Maintenance, Electrical Fault, Hydraulic Failure, Required_Specialty, and custom status
+  const rows = [
+    'Machine_ID,Machine_Name,Type/Category,Zone,Capacity/Load,Operational_Status,Required_Specialty,Capabilities',
+    'M-401,High-Voltage Busbar Line,Induction-Cell,Zone A,120/80,Electrical Fault,,HV Induction & PLC Wiring',
+    'M-402,Twin Cylinder Forge Press,Hydraulic-Press,Zone B,150/90,Hydraulic Failure,,High-Pressure Hydraulic Forming',
+    'M-403,5-Axis Impeller Spindle,CNC-5Axis,Zone B,120/70,Under Maintenance,,Precision 5-Axis Milling',
+    'M-404,Automated Seam Weld Cell,Weld-Frame,Zone A,100/60,Under Maintenance,Welder,Plasma Structural Seam Weld',
+    'M-405,Optical CMM Metrology Rig,Assembly-QA,Zone C,100/50,Under Maintenance,Quality Inspector,ISO Dimensional Laser Calibration',
+    'M-406,Chassis Stamp Press,Press-Form,Zone A,140/85,Under Maintenance,Fabricator,Heavy Sheet Stamping',
+    'M-407,Cryo Thermal Enclosure,Thermal-Chamber,Zone C,100/40,Thermal Hold,,Thermal Cycle Diagnostics',
+  ];
+  for (let i = 8; i <= 40; i++) {
+    rows.push(`M-${400 + i},Production Unit ${i},CNC-5Axis,Zone ${i % 2 === 0 ? 'B' : 'A'},100/55,Operational,,Standard Production Cell ${i}`);
+  }
+
+  const up40 = await httpJson('/api/fleet/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ filename: 'plant_40_fleet.csv', rawText: rows.join('\n') }),
+  });
+  assert.equal(up40.status, 200);
+  assert.equal(up40.body.machinesCount, 40);
+  assert.equal(up40.body.statusSummary.totalCount, 40);
+  assert.equal(up40.body.statusSummary.operationalCount, 33);
+  assert.equal(up40.body.statusSummary.nonOperationalCount, 7);
+  assert.equal(up40.body.dispatchSummary.dispatchedCount, 7);
+
+  // Verify Manager state shows exact 40 count + strict skill-matched assignments (NO Arjun Verma EMP-101 on M-401..M-405/M-407)
+  const mgrSt = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(mgrSt.body.machines.length, 40);
+  assert.equal(mgrSt.body.statusSummary.operationalCount, 33);
+
+  const byId = new Map(mgrSt.body.machines.map((m) => [m.id, m]));
+  assert.equal(byId.get('M-401').operationalStatus, 'Electrical Fault');
+  assert.equal(byId.get('M-401').requiredSpecialty, 'Electrician');
+  assert.ok(byId.get('M-401').assignedMembers.includes('EMP-102'), 'Electrical Fault must route to Priya Nair EMP-102');
+  assert.equal(byId.get('M-401').assignedMembers.includes('EMP-101'), false, 'Electrical Fault must NOT default to Fabricator EMP-101');
+
+  assert.equal(byId.get('M-402').operationalStatus, 'Hydraulic Failure');
+  assert.equal(byId.get('M-402').requiredSpecialty, 'Hydraulics Specialist');
+  assert.ok(byId.get('M-402').assignedMembers.includes('EMP-129'), 'Hydraulic Failure must route to Sandeep Yadav EMP-129');
+  assert.equal(byId.get('M-402').assignedMembers.includes('EMP-101'), false);
+
+  assert.equal(byId.get('M-403').operationalStatus, 'Under Maintenance');
+  assert.equal(byId.get('M-403').requiredSpecialty, 'Mechanical Technician');
+  assert.ok(byId.get('M-403').assignedMembers.includes('EMP-112'), 'Under Maintenance must route to Rahul Sharma EMP-112');
+  assert.equal(byId.get('M-403').assignedMembers.includes('EMP-101'), false);
+
+  assert.equal(byId.get('M-404').requiredSpecialty, 'Welder');
+  assert.ok(byId.get('M-404').assignedMembers.includes('EMP-120'), 'Welder must route to Manoj Kumar EMP-120');
+
+  assert.equal(byId.get('M-405').requiredSpecialty, 'Quality Inspector');
+  assert.ok(byId.get('M-405').assignedMembers.includes('EMP-107'), 'Quality Inspector must route to Meera Krishnan EMP-107');
+
+  assert.equal(byId.get('M-406').requiredSpecialty, 'Fabricator');
+  assert.ok(byId.get('M-406').assignedMembers.length >= 1, 'Fabricator row routes strictly to an active Fabricator specialist');
+  const m406Assignee = (mgrSt.body.registeredWorkers || []).find((w) => byId.get('M-406').assignedMembers.includes(w.employeeId));
+  assert.ok(m406Assignee && /fabricat/i.test(m406Assignee.skill), `Expected Fabricator specialist for M-406, got ${m406Assignee?.skill}`);
+
+  // Also verify strict 1-to-1 routing across clean 6-specialist roster with all 6 specialists Available
+  const { dispatchFleetFaultsBySkill } = require('../src/engines/autonomousEngine');
+  const cleanPool = [
+    { employeeId: 'EMP-101', fullName: 'Arjun Verma', role: 'worker', skill: 'Fabricator', shift: 'Day', hasLoggedIn: true },
+    { employeeId: 'EMP-102', fullName: 'Priya Nair', role: 'worker', skill: 'Electrician', shift: 'Day', hasLoggedIn: true },
+    { employeeId: 'EMP-112', fullName: 'Rahul Sharma', role: 'worker', skill: 'Mechanical Technician', shift: 'Day', hasLoggedIn: true },
+    { employeeId: 'EMP-129', fullName: 'Sandeep Yadav', role: 'worker', skill: 'Hydraulics Specialist', shift: 'Day', hasLoggedIn: true },
+    { employeeId: 'EMP-120', fullName: 'Manoj Kumar', role: 'worker', skill: 'Welder', shift: 'Day', hasLoggedIn: true },
+    { employeeId: 'EMP-107', fullName: 'Meera Krishnan', role: 'worker', skill: 'Quality Inspector', shift: 'Day', hasLoggedIn: true },
+  ];
+  const cleanState = {
+    factoryCode: '988573',
+    activeShift: 'Day',
+    workers: cleanPool.map((w) => ({ ...w, availability: 'Available' })),
+    machines: mgrSt.body.machines.slice(0, 6).map((m) => ({ ...m, assignedMembers: [] })),
+  };
+  dispatchFleetFaultsBySkill(cleanState, { uploadedBy: 'QA', filename: 'clean.csv', registeredPersonnel: cleanPool });
+  assert.deepEqual(cleanState.machines[0].assignedMembers, ['EMP-102']);
+  assert.deepEqual(cleanState.machines[1].assignedMembers, ['EMP-129']);
+  assert.deepEqual(cleanState.machines[2].assignedMembers, ['EMP-112']);
+  assert.deepEqual(cleanState.machines[3].assignedMembers, ['EMP-120']);
+  assert.deepEqual(cleanState.machines[4].assignedMembers, ['EMP-107']);
+  assert.deepEqual(cleanState.machines[5].assignedMembers, ['EMP-101']);
+
+  assert.equal(byId.get('M-407').operationalStatus, 'Thermal Hold', 'Custom status string must be preserved');
+  assert.equal(byId.get('M-407').requiredSpecialty, 'Mechanical Technician', 'Custom status must not fall back to Fabricator');
+
+  // Verify individual Worker Portals show ONLY their skill-matched machines and actionable dispatches
+  const priyaIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-102', password: 'worker102' }),
+  });
+  const priyaCookie = priyaIn.headers.get('set-cookie').split(';')[0];
+  const priyaSt = await httpJson('/api/state', { headers: { Cookie: priyaCookie } });
+  assert.ok(priyaSt.body.workerView.matchedMachines.some((m) => m.id === 'M-401'));
+  assert.equal(priyaSt.body.workerView.matchedMachines.some((m) => m.id === 'M-402' || m.id === 'M-403'), false);
+  const priyaDsp = priyaSt.body.workerView.dispatches.find((d) => d.machineId === 'M-401');
+  assert.ok(priyaDsp, 'Priya Nair EMP-102 must see actionable dispatch for Electrical Fault M-401');
+  assert.equal(priyaSt.body.workerView.dispatches.some((d) => d.machineId === 'M-402' || d.machineId === 'M-403'), false);
+
+  // Priya clicks Accept & Go -> synced to Manager in real time
+  const accPriya = await httpJson(`/api/dispatches/${priyaDsp.dispatchId}/respond`, {
+    method: 'POST',
+    headers: { Cookie: priyaCookie },
+    body: JSON.stringify({ decision: 'accept' }),
+  });
+  assert.equal(accPriya.status, 200);
+  assert.equal(accPriya.body.dispatch.status, 'Accepted / In Progress');
+
+  // Arjun Verma (Fabricator EMP-101) ONLY sees Fabricator dispatches/machines, NOT Electrical Fault M-401, Hydraulic Failure M-402, or Under Maintenance M-403
+  const arjunIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-101', password: 'worker101' }),
+  });
+  const arjunCookie = arjunIn.headers.get('set-cookie').split(';')[0];
+  const arjunSt = await httpJson('/api/state', { headers: { Cookie: arjunCookie } });
+  assert.equal(arjunSt.body.workerView.matchedMachines.some((m) => ['M-401', 'M-402', 'M-403', 'M-404', 'M-405', 'M-407'].includes(m.id)), false);
+  assert.equal(arjunSt.body.workerView.dispatches.some((d) => ['M-401', 'M-402', 'M-403', 'M-407'].includes(d.machineId)), false);
+
+  // Verify dashboard HTML contains dynamic status colors and MY SKILL-MATCHED MACHINES panel
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
+  assert.ok(dashHtml.includes('getMachineStatusStyle'));
+  assert.ok(dashHtml.includes('MY SKILL-MATCHED MACHINES'));
+  assert.ok(dashHtml.includes('02 MACHINES (${machCount})'));
+
+  // Cleanly reset back to default 20-machine fleet
+  const rstRes = await httpJson('/api/fleet/reset', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+  });
+  assert.equal(rstRes.status, 200);
+  assert.equal(rstRes.body.machinesCount, 20);
+});
+
+

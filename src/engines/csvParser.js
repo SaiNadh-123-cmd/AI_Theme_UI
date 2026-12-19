@@ -360,6 +360,58 @@ function parseCapacityAndLoad(rawCap, rawLoad) {
   return { capacityUnits: cap, workloadUnits: load };
 }
 
+function isMachineOperationalStatus(status) {
+  const s = String(status || '').trim();
+  if (!s) return true;
+  return /^(online|operational|running|active|nominal|normal|healthy|up)$/i.test(s);
+}
+
+function canonicalizeSpecialty(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const low = s.toLowerCase();
+  if (/electric/.test(low)) return 'Electrician';
+  if (/hydraulic|fluid|pressure|pump|valve/.test(low)) return 'Hydraulics Specialist';
+  if (/weld/.test(low)) return 'Welder';
+  if (/quality|\bqa\b|inspect|calib|metrology/.test(low)) return 'Quality Inspector';
+  if (/fabricat/.test(low)) return 'Fabricator';
+  if (/mechanic|maint/.test(low)) return 'Mechanical Technician';
+  return s;
+}
+
+function inferSpecialtyFromMachine({ operationalStatus, requiredSpecialty, processType, capabilities, name } = {}) {
+  const explicit = canonicalizeSpecialty(requiredSpecialty);
+  if (explicit) return explicit;
+
+  const statusLow = String(operationalStatus || '').toLowerCase();
+  if (/(electrical?\s*fault|electric|wiring|voltage|short\s*circuit|breaker|plc|panel|spark|power)/i.test(statusLow)) {
+    return 'Electrician';
+  }
+  if (/(hydraulic|fluid\s*leak|oil\s*leak|pressure\s*drop|pump|valve|cylinder)/i.test(statusLow)) {
+    return 'Hydraulics Specialist';
+  }
+  if (/(weld|seam|arc|plasma)/i.test(statusLow)) {
+    return 'Welder';
+  }
+  if (/(quality|defect|inspect|calib|\bqa\b|tolerance)/i.test(statusLow)) {
+    return 'Quality Inspector';
+  }
+  if (/(fabricat|stamp|sheet|frame\s*damage)/i.test(statusLow)) {
+    return 'Fabricator';
+  }
+  if (/(under\s*maintenance|maintenance|service|repair|mech|warning|overheat|vibration|jam|bearing|spindle)/i.test(statusLow)) {
+    return 'Mechanical Technician';
+  }
+
+  // Fallback for any other custom non-operational status: inspect machine metadata (never defaulting to Fabricator)
+  const meta = `${processType || ''} ${capabilities || ''} ${name || ''}`.toLowerCase();
+  if (/(electric|plc|induction|power|panel)/i.test(meta)) return 'Electrician';
+  if (/(hydraulic|press|fluid|pump|cylinder)/i.test(meta)) return 'Hydraulics Specialist';
+  if (/(weld|plasma|laser|mig|arc)/i.test(meta)) return 'Welder';
+  if (/(cmm|quality|\bqa\b|inspect|torque|calib)/i.test(meta)) return 'Quality Inspector';
+  return 'Mechanical Technician';
+}
+
 function normalizeMachineFleetEntry(rawObj, index) {
   const getField = (keys) => {
     for (const k of Object.keys(rawObj || {})) {
@@ -374,13 +426,19 @@ function normalizeMachineFleetEntry(rawObj, index) {
   const id = rawId || `M-${String(num).padStart(2, '0')}`;
   const rawName = String(getField(['machinename', 'name', 'title', 'label']) ?? '').trim();
   const name = rawName || `Custom Machine ${num}`;
-  const processType = String(getField(['typecategory', 'category', 'type', 'processtype']) ?? 'CNC-5Axis').trim() || 'CNC-5Axis';
+  const processType = String(getField(['typecategory', 'category', 'type', 'processtype', 'machinetype']) ?? 'CNC-5Axis').trim() || 'CNC-5Axis';
   const sector = String(getField(['sector', 'department', 'zone', 'line', 'location']) ?? 'Sector A — Custom Line').trim() || 'Sector A — Custom Line';
   const rawCap = getField(['capacityload', 'capacity', 'load', 'maxcapacity']);
   const rawLoad = getField(['currentload', 'workload', 'workloadunits']);
   const { capacityUnits, workloadUnits } = parseCapacityAndLoad(rawCap, rawLoad);
-  const rawStatus = String(getField(['status', 'operationalstatus', 'state']) ?? 'Online').trim();
-  const operationalStatus = rawStatus || 'Online';
+  const rawStatus = String(getField(['status', 'operationalstatus', 'machinestatus', 'healthstatus', 'condition', 'state']) ?? 'Operational').trim();
+  const operationalStatus = rawStatus || 'Operational';
+  const isOperational = isMachineOperationalStatus(operationalStatus);
+
+  const rawReqSpec = String(getField(['requiredspecialty', 'specialty', 'requiredskill', 'skillrequired', 'maintenancespecialty', 'targetrole']) ?? '').trim();
+  const requiredSpecialty = rawReqSpec
+    ? canonicalizeSpecialty(rawReqSpec)
+    : (!isOperational ? inferSpecialtyFromMachine({ operationalStatus, processType, capabilities: '', name }) : null);
 
   const rawWorkers = getField(['assignedworkers', 'workers', 'assignedmembers', 'crew', 'operators']);
   const assignedMembers = Array.isArray(rawWorkers)
@@ -391,6 +449,9 @@ function normalizeMachineFleetEntry(rawObj, index) {
   const capText = Array.isArray(rawCaps)
     ? rawCaps.map((x) => String(x || '').trim()).filter(Boolean).join(', ')
     : String(rawCaps ?? '').trim();
+  const finalReqSpec = rawReqSpec
+    ? canonicalizeSpecialty(rawReqSpec)
+    : (!isOperational ? inferSpecialtyFromMachine({ operationalStatus, processType, capabilities: capText, name }) : null);
   const tooling = capText ? capText.split(/[;|,]/).map((s) => s.trim()).filter(Boolean).slice(0, 6) : [processType];
 
   return {
@@ -405,7 +466,9 @@ function normalizeMachineFleetEntry(rawObj, index) {
     workloadUnits,
     freeCapacityUnits: Math.max(0, capacityUnits - workloadUnits),
     operationalStatus,
-    criticality: 'Medium',
+    isOperational,
+    requiredSpecialty: finalReqSpec || requiredSpecialty,
+    criticality: isOperational ? 'Medium' : 'High',
     known: true,
     assignedOrderId: null,
     supplyUnitsAvail: 100,
@@ -569,6 +632,9 @@ module.exports = {
   MACHINE_FLEET_TEMPLATE,
   WORKER_ROSTER_TEMPLATE,
   KNOWN_MACHINES,
+  isMachineOperationalStatus,
+  canonicalizeSpecialty,
+  inferSpecialtyFromMachine,
   parseCsvDataset,
   serializeValidatedCsv,
   parseMachineFleetFile,

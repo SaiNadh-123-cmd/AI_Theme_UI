@@ -915,13 +915,70 @@
       setTimeout(() => b.classList.add('hidden'), 4200);
     }
 
+    function isOperationalStatus(status) {
+      const s = String(status || '').trim();
+      if (!s) return true;
+      return /^(online|operational|running|active|nominal|normal|healthy|up)$/i.test(s);
+    }
+
+    function getMachineStatusStyle(status) {
+      const s = String(status || '').trim();
+      if (isOperationalStatus(s)) {
+        return {
+          badge: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45',
+          card: 'border-slate-400/20 hover:border-emerald-400/40',
+          text: 'text-emerald-300',
+        };
+      }
+      const low = s.toLowerCase();
+      if (/hydraulic/.test(low)) {
+        return {
+          badge: 'bg-orange-500/25 text-orange-200 border-orange-400/60',
+          card: 'border-orange-500/70 bg-orange-950/25',
+          text: 'text-orange-300 font-semibold',
+        };
+      }
+      if (/electric|fault|fail|offline|critical|maintenance\s*hold|maintenance\s*required|broken|down/.test(low)) {
+        return {
+          badge: 'bg-rose-500/20 text-rose-200 border-rose-400/55',
+          card: 'border-rose-500/70 bg-rose-950/25',
+          text: 'text-rose-300 font-semibold',
+        };
+      }
+      if (/under\s*maintenance|maint|warning|service|pending|awaiting|due/.test(low)) {
+        return {
+          badge: 'bg-amber-500/20 text-amber-200 border-amber-400/50',
+          card: 'border-amber-400/55 bg-amber-950/20',
+          text: 'text-amber-300 font-semibold',
+        };
+      }
+      return {
+        badge: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/45',
+        card: 'border-cyan-400/50 bg-cyan-950/15',
+        text: 'text-cyan-300 font-semibold',
+      };
+    }
+
+    function getFleetStatusCounts(machines) {
+      const map = new Map();
+      for (const m of machines || []) {
+        const label = String(m.operationalStatus || 'Operational').trim() || 'Operational';
+        map.set(label, (map.get(label) || 0) + 1);
+      }
+      return [...map.entries()].map(([status, count]) => ({ status, count }));
+    }
+
     function badgeClass(status) {
-      if (['Critical', 'Maintenance Hold', 'Offline', 'Maintenance Required', 'Offline / Maintenance Required', 'Open', 'Declined'].includes(status)) return 'bg-rose-500/20 text-rose-200 border-rose-400/50';
-      if (status === 'High' || status === 'Warning' || status === 'Awaiting Manager' || status === 'Pending') return 'bg-amber-500/20 text-amber-200 border-amber-400/45';
-      if (status === 'Medium' || status === 'AI Auto-Managed (Pending Manager Verify)') return 'bg-sky-500/20 text-sky-200 border-sky-400/45';
-      if (['Low', 'Nominal', 'Online', 'Completed', 'Resolved', 'Verified by Manager', 'Manager Responded', 'Manager Overridden & Verified', 'Accepted / In Progress'].includes(status)) return 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45';
-      if (status === 'Unavailable' || status === 'Blocked') return 'bg-purple-500/20 text-purple-200 border-purple-400/45';
-      return 'bg-slate-800/80 text-slate-200 border-slate-600';
+      const s = String(status || '').trim();
+      if (['Critical', 'Maintenance Hold', 'Offline', 'Maintenance Required', 'Offline / Maintenance Required', 'Open', 'Declined', 'Electrical Fault'].includes(s) || /hydraulic/i.test(s) === false && /electric.*fault|fault|fail|offline|critical|broken|down/i.test(s)) {
+        return /hydraulic/i.test(s) ? 'bg-orange-500/25 text-orange-200 border-orange-400/60' : 'bg-rose-500/20 text-rose-200 border-rose-400/55';
+      }
+      if (/hydraulic/i.test(s)) return 'bg-orange-500/25 text-orange-200 border-orange-400/60';
+      if (['High', 'Warning', 'Awaiting Manager', 'Pending', 'Under Maintenance'].includes(s) || /under\s*maintenance|maint|service|due/i.test(s)) return 'bg-amber-500/20 text-amber-200 border-amber-400/50';
+      if (s === 'Medium' || s === 'AI Auto-Managed (Pending Manager Verify)') return 'bg-sky-500/20 text-sky-200 border-sky-400/45';
+      if (['Low', 'Nominal', 'Online', 'Operational', 'Completed', 'Resolved', 'Verified by Manager', 'Manager Responded', 'Manager Overridden & Verified', 'Accepted / In Progress'].includes(s) || isOperationalStatus(s)) return 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45';
+      if (s === 'Unavailable' || s === 'Blocked') return 'bg-purple-500/20 text-purple-200 border-purple-400/45';
+      return 'bg-cyan-500/20 text-cyan-200 border-cyan-400/45';
     }
 
     async function api(url, opts = {}) {
@@ -1004,16 +1061,21 @@
         primaryNav.classList.remove('hidden');
         primaryNav.style.display = 'flex';
       }
+      const machCount = (appState?.machines || []).length || 20;
       if (strip) {
         strip.classList.remove('hidden');
         strip.style.display = 'flex';
         strip.innerHTML = MODULES.filter((m) => m.roles.includes(role))
-          .map((m) => `<button onclick="switchModule('${m.id}')" class="mod-pill ${activeModule === m.id ? 'active' : ''} px-3 py-1.5 rounded-xl border border-white/10 font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hover:text-white transition-all">${esc(m.label)}</button>`)
+          .map((m) => {
+            const modLabel = m.id === 'telemetry' ? `05 MACHINES (${machCount})` : m.label;
+            return `<button onclick="switchModule('${m.id}')" class="mod-pill ${activeModule === m.id ? 'active' : ''} px-3 py-1.5 rounded-xl border border-white/10 font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hover:text-white transition-all">${esc(modLabel)}</button>`;
+          })
           .join('');
       }
       ['overview', 'telemetry', 'impact', 'roster', 'worker'].forEach((id) => {
         const p = document.getElementById(`pill-${id}`);
         if (!p) return;
+        if (id === 'telemetry') p.textContent = `02 MACHINES (${machCount})`;
         const allowed = cfg.primaryPills.includes(id);
         p.style.display = allowed ? '' : 'none';
         p.className = `nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all ${
@@ -1172,7 +1234,8 @@
       };
       const criticals = ev.risks.filter((r) => r.status === 'Critical').length;
       const aiManaged = (appState.machineIncidents || []).filter((i) => i.status.includes('AI Auto-Managed')).length;
-      const onlineMachines = appState.machines.filter((m) => m.operationalStatus === 'Online').length;
+      const onlineMachines = appState.machines.filter((m) => isOperationalStatus(m.operationalStatus)).length;
+      const fleetStatusCounts = getFleetStatusCounts(appState.machines || []);
       const totalLiveDemand = (appState.liveDemand || []).reduce((s, d) => s + d.currentDemandUnits, 0);
 
       return `
@@ -1223,8 +1286,8 @@
           </div>
           <div class="lg:border-l lg:border-white/10 lg:pl-5">
             <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">02 // MACHINES (#1 – #${appState.machines.length})</div>
-            <div class="telemetry-value font-display text-2xl sm:text-3xl font-medium mt-1">${onlineMachines} <span class="font-mono text-xs text-emerald-300">/ ${appState.machines.length} ONLINE</span></div>
-            <div class="telemetry-caption text-xs">${appState.fleetMeta?.isCustom ? '<span class="text-emerald-300 font-semibold">Custom Company Fleet Active</span>' : '<span class="text-amber-200 font-semibold">Default Demo Data — Sample Fleet</span>'} • ${criticals} Critical Alerts</div>
+            <div class="telemetry-value font-display text-2xl sm:text-3xl font-medium mt-1">${onlineMachines} <span class="font-mono text-xs text-emerald-300">/ ${appState.machines.length} OPERATIONAL</span></div>
+            <div class="telemetry-caption text-xs">${appState.fleetMeta?.isCustom ? '<span class="text-emerald-300 font-semibold">Custom Company Fleet Active</span>' : '<span class="text-amber-200 font-semibold">Default Demo Data — Sample Fleet</span>'} • ${fleetStatusCounts.filter((s) => !isOperationalStatus(s.status)).map((s) => `${s.count} ${esc(s.status)}`).join(' • ') || `${criticals} Critical Alerts`}</div>
           </div>
           <div class="lg:border-l lg:border-white/10 lg:pl-5">
             <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">03 // CURRENT &amp; AI LIVE DEMAND</div>
@@ -1248,22 +1311,28 @@
                 ${renderFleetStatusBadge()}
               </div>
               <h2 class="font-display text-lg font-medium text-white">Workers Assigned Per Machine &amp; Shift Load</h2>
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                ${fleetStatusCounts.map((sc) => `<span class="px-2 py-0.5 rounded-full border font-mono text-[9px] font-semibold ${badgeClass(sc.status)}">${esc(sc.status)}: ${sc.count}</span>`).join('')}
+              </div>
             </div>
             <span class="font-mono text-xs text-[#CBD5E1]">New tech additions auto-numbered #${appState.machines.length + 1}+</span>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5">
-            ${(wo.machineWorkerMap || []).map((m) => `
-              <div onclick="selectedMachineForChart='${esc(m.id)}'; switchModule('telemetry');" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${m.operationalStatus === 'Online' ? 'border-slate-400/20 hover:border-white/35' : /offline|maintenance/i.test(m.operationalStatus) ? 'border-rose-500/70 bg-rose-950/25' : 'border-amber-400/50'} p-3 text-xs space-y-1">
+            ${(wo.machineWorkerMap || []).map((m) => {
+              const st = getMachineStatusStyle(m.operationalStatus);
+              return `
+              <div onclick="selectedMachineForChart='${esc(m.id)}'; switchModule('telemetry');" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${st.card} p-3 text-xs space-y-1">
                 <div class="flex items-center justify-between font-mono">
                   <span class="accent-text font-bold">#${m.machineNumber} (${esc(m.id)})</span>
                   <span class="px-1.5 py-0.5 rounded bg-white/10 text-white text-[10px] font-semibold">${m.assignedWorkerCount} workers</span>
                 </div>
                 <div class="font-semibold text-white truncate" title="${esc(m.name)}">${esc(m.name)}</div>
                 ${m.capabilities ? `<div class="font-mono text-[9px] text-cyan-300 truncate" title="${esc(m.capabilities)}">${esc(m.capabilities)}</div>` : ''}
+                ${m.requiredSpecialty && !isOperationalStatus(m.operationalStatus) ? `<div class="font-mono text-[9px] text-amber-200 truncate">Need: ${esc(m.requiredSpecialty)}</div>` : ''}
                 <div class="font-mono text-[10px] text-emerald-300 truncate">${esc((m.assignedMembers || []).join(', ') || 'Needs Crew')}</div>
-                <div class="flex justify-between font-mono text-[10px] text-[#CBD5E1]"><span>${m.workloadUnits}/${m.capacityUnits}u</span><span class="${m.operationalStatus === 'Online' ? 'text-emerald-300' : /offline|maintenance/i.test(m.operationalStatus) ? 'text-rose-300 font-semibold' : 'text-amber-300'} truncate max-w-[110px]">${esc(m.operationalStatus)}</span></div>
-              </div>
-            `).join('')}
+                <div class="flex justify-between font-mono text-[10px] text-[#CBD5E1]"><span>${m.workloadUnits}/${m.capacityUnits}u</span><span class="${st.text} truncate max-w-[125px]">${esc(m.operationalStatus)}</span></div>
+              </div>`;
+            }).join('')}
           </div>
         </div>
 
@@ -1284,7 +1353,7 @@
               (appState.machineIncidents || []).length
                 ? (appState.machineIncidents || []).map((inc) => {
                     const secsLeft = Math.max(0, Math.ceil((Date.parse(inc.slaDeadlineAt) - Date.now()) / 1000));
-                    const healthyOpts = appState.machines.filter((m) => m.id !== inc.machineId && m.operationalStatus === 'Online');
+                    const healthyOpts = appState.machines.filter((m) => m.id !== inc.machineId && isOperationalStatus(m.operationalStatus));
                     return `
                       <div class="rounded-xl bg-[#040712]/70 border border-slate-400/20 p-4 space-y-2.5 text-xs">
                         <div class="flex flex-wrap items-start justify-between gap-2">
@@ -1524,7 +1593,7 @@
 
     // Animated lightweight SVG industrial machine icon per card (JCB/Loader, Robotic Arm, Press, Welder)
     function renderAnimatedMachineIcon(m) {
-      const running = m.operationalStatus === 'Online';
+      const running = isOperationalStatus(m.operationalStatus);
       const kind = m.processType === 'Assembly-QA' ? 'jcb'
         : m.processType === 'Press-Form' ? 'press'
         : m.processType === 'Weld-Frame' ? 'weld'
@@ -1773,6 +1842,9 @@
                 ${renderFleetStatusBadge()}
               </div>
               <h1 class="font-display text-xl font-medium text-white">Assigned Members, Live Workload, Thermal Graphs &amp; Supply</h1>
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                ${getFleetStatusCounts(machines).map((sc) => `<span class="px-2 py-0.5 rounded-full border font-mono text-[9px] font-semibold ${badgeClass(sc.status)}">${esc(sc.status)}: ${sc.count}</span>`).join('')}
+              </div>
             </div>
             <span class="font-mono text-xs text-white">${machines.length} Machines Configured (Next Unit: #${machines.length + 1})</span>
           </div>
@@ -1784,8 +1856,9 @@
               const stream = machineTempStreams[m.id] || [Number(aw.tempC) + 20];
               const liveTemp = stream[stream.length - 1];
               const tempStatusColor = liveTemp >= th.tempCriticalC ? 'text-rose-300' : liveTemp >= th.tempWarningC ? 'text-amber-300' : 'text-sky-300';
+              const st = getMachineStatusStyle(m.operationalStatus);
               return `
-                <div onclick="selectedMachineForChart='${esc(m.id)}'; renderActiveModule();" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${selectedMachineForChart === m.id ? 'accent-border' : 'border-slate-400/20'} p-3.5 space-y-2 text-xs hover:border-white/30 transition-all">
+                <div onclick="selectedMachineForChart='${esc(m.id)}'; renderActiveModule();" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${selectedMachineForChart === m.id ? 'accent-border' : st.card} p-3.5 space-y-2 text-xs hover:border-white/30 transition-all">
                   <div class="flex items-start justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0">
                       ${renderAnimatedMachineIcon(m)}
@@ -1797,6 +1870,7 @@
                     <span class="px-2 py-0.5 rounded-full border font-mono text-[9px] shrink-0 ${badgeClass(m.operationalStatus)}">${esc(m.operationalStatus)}</span>
                   </div>
                   <div class="text-[11px] text-[#CBD5E1] truncate">${esc(m.sector)} • ${esc(m.processType)}</div>
+                  ${m.requiredSpecialty ? `<div class="font-mono text-[9px] text-amber-200 truncate">Required Specialty: ${esc(m.requiredSpecialty)}</div>` : ''}
                   ${m.capabilities ? `<div class="font-mono text-[9px] text-cyan-300 truncate" title="${esc(m.capabilities)}">Capabilities: ${esc(m.capabilities)}</div>` : ''}
                   <div class="space-y-1">
                     <div class="flex justify-between font-mono text-[10px] text-[#CBD5E1]"><span>Workload</span><span>${m.workloadUnits}/${m.capacityUnits}u (${loadPct}%)</span></div>
@@ -1939,10 +2013,11 @@
       };
       const p = wv.profile;
       const machines = [...(wv.machines || [])].sort((a, b) => (a.machineNumber || 999) - (b.machineNumber || 999));
+      const matchedMachines = [...(Array.isArray(wv.matchedMachines) ? wv.matchedMachines : machines.filter((m) => (m.assignedMembers || []).some((id) => String(id).toLowerCase() === String(p.employeeId || '').toLowerCase())))].sort((a, b) => (a.machineNumber || 999) - (b.machineNumber || 999));
       const nextNum = wv.nextMachineNumber || (machines.length + 1);
       const tQueries = wv.technicianQueries || [];
-      const offlineMachines = machines.filter((m) => m.operationalStatus !== 'Online');
-      const assignedMachineStatus = machines.find((m) => m.id === p.assignedMachineId)?.operationalStatus || 'Online';
+      const myAlertMachines = matchedMachines.filter((m) => !isOperationalStatus(m.operationalStatus));
+      const assignedMachineStatus = machines.find((m) => m.id === p.assignedMachineId)?.operationalStatus || 'Operational';
 
       return `
         <div class="space-y-5">
@@ -1950,14 +2025,44 @@
             <div>
               <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">TECHNICIAN &amp; WORKER OPERATIONS PORTAL</div>
               <h1 class="font-display text-2xl font-medium text-white mt-0.5">${esc(p.fullName)} (${esc(p.employeeId)})</h1>
-              <div class="text-xs text-[#CBD5E1] mt-1">Assigned Machine: <strong class="accent-text font-mono">${esc(p.assignedMachineId || 'M-201')}</strong> <span class="px-1.5 py-0.5 rounded-full border font-mono text-[9px] ${badgeClass(assignedMachineStatus)}">${esc(assignedMachineStatus)}</span> • Site: <strong class="text-white">${esc(p.site)}</strong> • Sector: <strong class="text-white">${esc(p.sector)}</strong> • Skill: <strong class="text-white">${esc(p.skill)}</strong> • Shift: <strong class="${p.shift === (wv.activeShift || 'Day') ? 'text-emerald-300' : 'text-amber-300'}">${esc(p.shift)}</strong></div>
-              ${offlineMachines.length ? `<div class="mt-2 font-mono text-[11px] text-rose-300">LIVE FLEET ALERTS: ${offlineMachines.map((m) => `#${m.machineNumber} (${esc(m.id)}: ${esc(m.operationalStatus)})`).join(' • ')}</div>` : ''}
+              <div class="text-xs text-[#CBD5E1] mt-1">Assigned Machine: <strong class="accent-text font-mono">${esc(p.assignedMachineId || 'Standby (Skill Pool)')}</strong> <span class="px-1.5 py-0.5 rounded-full border font-mono text-[9px] ${badgeClass(assignedMachineStatus)}">${esc(assignedMachineStatus)}</span> • Site: <strong class="text-white">${esc(p.site)}</strong> • Sector: <strong class="text-white">${esc(p.sector)}</strong> • Skill: <strong class="text-white">${esc(p.skill)}</strong> • Shift: <strong class="${p.shift === (wv.activeShift || 'Day') ? 'text-emerald-300' : 'text-amber-300'}">${esc(p.shift)}</strong></div>
+              ${myAlertMachines.length ? `<div class="mt-2 font-mono text-[11px] text-amber-300">SKILL-MATCHED MACHINE ALERTS (${esc(p.skill)}): ${myAlertMachines.map((m) => `#${m.machineNumber} (${esc(m.id)}: ${esc(m.operationalStatus)})`).join(' • ')}</div>` : ''}
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <span id="worker-notif-badge" class="px-3 py-1.5 rounded-xl ${(wv.notifications || []).length ? 'bg-amber-500/20 border border-amber-400/50 text-amber-200' : 'glass-panel text-[#CBD5E1]'} text-xs font-mono font-semibold">Alerts: ${(wv.notifications || []).length}</span>
               <button onclick="updateAttendance('${esc(p.employeeId)}', 'Present', 'Available')" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-semibold text-emerald-200">Check In / Available</button>
               <button onclick="updateAttendance('${esc(p.employeeId)}', 'Present', 'Unavailable')" class="px-3 py-1.5 rounded-xl glass-panel text-xs font-semibold text-[#CBD5E1]">Mark Unavailable</button>
             </div>
+          </div>
+
+          <!-- Strictly Scoped Skill-Matched Machines for This Worker -->
+          <div id="worker-matched-machines" class="glass-panel rounded-2xl p-5 space-y-3 border border-white/15">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+              <div>
+                <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">MY SKILL-MATCHED MACHINES (${matchedMachines.length})</div>
+                <h2 class="font-display text-base font-medium text-white">Machines Assigned &amp; Matched to ${esc(p.skill)}</h2>
+              </div>
+              <span class="px-2.5 py-0.5 rounded-full bg-white/10 font-mono text-[10px] text-white">${matchedMachines.length} Assigned Unit(s)</span>
+            </div>
+            ${
+              matchedMachines.length
+                ? `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                    ${matchedMachines.map((m) => {
+                      const st = getMachineStatusStyle(m.operationalStatus);
+                      return `
+                        <div class="rounded-xl bg-[#040712]/80 border ${st.card} p-3 space-y-1">
+                          <div class="flex items-center justify-between gap-2 font-mono">
+                            <span class="accent-text font-bold">#${m.machineNumber || '-'} • ${esc(m.id)}</span>
+                            <span class="px-2 py-0.5 rounded-full border font-mono text-[9px] font-semibold ${badgeClass(m.operationalStatus)}">${esc(m.operationalStatus)}</span>
+                          </div>
+                          <div class="font-semibold text-white truncate">${esc(m.name)}</div>
+                          <div class="text-[11px] text-[#CBD5E1] truncate">${esc(m.sector)}${m.requiredSpecialty ? ` • Need: ${esc(m.requiredSpecialty)}` : ''}</div>
+                          ${m.capabilities ? `<div class="font-mono text-[9px] text-cyan-300 truncate">${esc(m.capabilities)}</div>` : ''}
+                        </div>`;
+                    }).join('')}
+                  </div>`
+                : `<div class="text-xs text-[#CBD5E1]">No ${esc(p.skill)} machines currently assigned or reporting faults in the active fleet.</div>`
+            }
           </div>
 
           ${appState.user.role === 'manager' || appState.user.role === 'supervisor' ? renderWorkerDataUploadCard('wp') : renderWorkerMismatchBanner('wp')}
