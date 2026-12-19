@@ -1529,6 +1529,31 @@ test('19. Zero False Worker Mismatch on Default Demo Data, Full Live DB Roster, 
   assert.ok(finalRoster.some((p) => p.email === 'sup.shift771@plant.io'), 'User-created Supervisor must be preserved on Reset');
 });
 
+test('20. Clean Header Brand Row + Both Navigation Bars Preserved (5-Item Primary Strip Above 13-Item Sub-Bar)', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
+  const headerCloseIdx = dashHtml.indexOf('</header>');
+  const primaryIdx = dashHtml.indexOf('id="primary-nav-bar"');
+  const stripIdx = dashHtml.indexOf('id="module-strip-wrap"');
+
+  assert.ok(headerCloseIdx > 0, 'Expected closing header tag');
+  assert.ok(primaryIdx > headerCloseIdx, '5-item primary-nav-bar must live outside header inside main viewport');
+  assert.ok(stripIdx > primaryIdx, '13-item module-strip-wrap must appear immediately below 5-item primary-nav-bar');
+
+  for (const id of ['pill-overview', 'pill-telemetry', 'pill-impact', 'pill-roster', 'pill-worker']) {
+    assert.ok(dashHtml.includes(`id="${id}"`), `Missing primary nav pill ${id}`);
+  }
+  assert.ok(dashHtml.includes('primaryShortcutGlow'));
+  assert.ok(dashHtml.includes('nav-pill-active'));
+});
+
+
 
 
 
