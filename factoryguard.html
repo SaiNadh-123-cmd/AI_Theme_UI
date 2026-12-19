@@ -131,11 +131,47 @@
     .fg-input::placeholder { color: #94A3B8; }
     .fg-input:focus { outline: none; border-color: var(--accent-primary); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.2); }
 
+    @keyframes coreTabPulse {
+      0%, 100% {
+        box-shadow: 0 0 8px rgba(56, 189, 248, 0.28), inset 0 0 8px rgba(56, 189, 248, 0.08);
+        border-color: rgba(56, 189, 248, 0.52);
+      }
+      50% {
+        box-shadow: 0 0 18px rgba(16, 185, 129, 0.44), inset 0 0 12px rgba(56, 189, 248, 0.16);
+        border-color: rgba(52, 211, 153, 0.72);
+      }
+    }
+    .mod-pill { flex-shrink: 0; white-space: nowrap; }
+    .mod-pill.mod-pill-secondary {
+      background: rgba(8, 12, 28, 0.5);
+      border-color: rgba(148, 163, 184, 0.16);
+      color: #94A3B8;
+    }
+    .mod-pill.mod-pill-secondary:hover {
+      color: #F8FAFC;
+      border-color: rgba(148, 163, 184, 0.36);
+    }
+    .mod-pill.mod-pill-core {
+      background: rgba(12, 22, 46, 0.78);
+      color: #F8FAFC;
+      font-weight: 600;
+      animation: coreTabPulse 2.8s ease-in-out infinite;
+    }
     .mod-pill.active {
-      border-color: var(--accent-primary);
-      background: rgba(var(--accent-rgb), 0.18);
-      color: #FFFFFF;
-      box-shadow: 0 0 14px var(--accent-glow);
+      border-color: var(--accent-primary) !important;
+      background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.32), rgba(16, 185, 129, 0.24)) !important;
+      color: #FFFFFF !important;
+      font-weight: 700 !important;
+      box-shadow: 0 0 20px var(--accent-glow) !important;
+      animation: none !important;
+    }
+    .core-nav-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: #34D399;
+      box-shadow: 0 0 8px #34D399;
+      flex-shrink: 0;
     }
 
     @media (pointer: fine) {
@@ -226,12 +262,12 @@
     <div class="absolute bottom-0 right-0 w-3 h-3 border-b border-r border-white/20"></div>
   </div>
 
-  <!-- TOP FLOATING HUD NAVIGATION BAR -->
-  <header class="fixed top-0 left-0 right-0 z-30 px-4 sm:px-6 py-3 pointer-events-none">
-    <div class="max-w-[1380px] mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
+  <!-- TOP FLOATING HUD HEADER BAR (Single Brand + Utilities Row, No Duplicate Nav Links) -->
+  <header class="fixed top-0 left-0 right-0 z-30 px-4 sm:px-6 py-2.5 pointer-events-none bg-[#040712]/80 backdrop-blur-md border-b border-white/10">
+    <div class="max-w-[1380px] mx-auto flex items-center justify-between gap-3">
 
       <!-- Left: Theme Logo Brand + Factory Code -->
-      <div class="order-1 pointer-events-auto ui-layer ui-fade-target flex items-center gap-2.5 min-w-0">
+      <div class="pointer-events-auto ui-layer ui-fade-target flex items-center gap-2.5 shrink-0 min-w-0">
         <button id="hud-brand-btn" onclick="navigateHome()" class="group flex items-center gap-2.5 text-left focus:outline-none min-w-0">
           <div class="w-9 h-9 shrink-0 rounded-lg bg-white p-0.5 flex items-center justify-center shadow overflow-hidden">
             <img src="Theme_logo.png" alt="AI Inventory Management Logo" class="w-full h-full object-contain" />
@@ -246,23 +282,14 @@
         </button>
       </div>
 
-      <!-- Center: Floating Spatial Primary Pills (Manager & Supervisor only) -->
-      <nav id="primary-nav-bar" style="display:none" class="hidden order-3 lg:order-2 w-full lg:w-auto justify-center pointer-events-auto ui-layer ui-fade-target glass-panel rounded-full p-1 items-center gap-1 shrink-0" aria-label="Primary Spatial Views">
-        <button id="pill-overview" onclick="switchModule('overview')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-ivory bg-white/10">01 OVERVIEW</button>
-        <button id="pill-telemetry" onclick="switchModule('telemetry')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">02 MACHINES</button>
-        <button id="pill-impact" onclick="switchModule('impact')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">03 PREDICTIONS</button>
-        <button id="pill-roster" onclick="switchModule('roster')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">TEAM ROSTER</button>
-        <button id="pill-worker" onclick="switchModule('worker')" class="nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all text-[#CBD5E1] hover:text-ivory">WORKER VIEW</button>
-      </nav>
-
       <!-- Static Title Header for Worker Role (Single-view portal, no tab switcher) -->
-      <div id="worker-static-header" style="display:none" class="hidden order-3 lg:order-2 w-full lg:w-auto justify-center pointer-events-auto ui-layer ui-fade-target glass-panel rounded-full px-4 py-1.5 items-center gap-2 shrink-0" aria-label="Worker Operations Overview">
+      <div id="worker-static-header" style="display:none" class="hidden justify-center pointer-events-auto ui-layer ui-fade-target glass-panel rounded-full px-4 py-1.5 items-center gap-2 shrink-0" aria-label="Worker Operations Overview">
         <span class="w-1.5 h-1.5 rounded-full accent-bg"></span>
         <span class="font-mono text-[10px] sm:text-[11px] tracking-[0.16em] uppercase text-ivory font-semibold">Worker Operations Overview</span>
       </div>
 
       <!-- Right: Language Switcher, SFX, Inspect 3D, Theme Adapter, User Badge & Sign Out -->
-      <div class="order-2 lg:order-3 pointer-events-auto flex items-center gap-1.5 shrink-0">
+      <div class="pointer-events-auto flex items-center gap-1.5 shrink-0">
         <div id="hud-lang-wrap" data-i18n-skip="true" class="ui-layer ui-fade-target flex items-center gap-1.5 glass-panel px-2.5 py-1.5 rounded-full font-mono text-[10px] text-ivory hover:border-white/30">
           <svg class="w-3.5 h-3.5 accent-text shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
@@ -309,11 +336,11 @@
   </header>
 
   <!-- MAIN SPATIAL VIEWPORT CONTAINER -->
-  <main class="relative z-20 ui-layer ui-fade-target flex-1 flex flex-col justify-start pt-32 lg:pt-24 pb-8 px-4 sm:px-8">
+  <main class="relative z-20 ui-layer ui-fade-target flex-1 flex flex-col justify-start pt-20 sm:pt-24 pb-8 px-4 sm:px-8">
     <div class="max-w-7xl w-full mx-auto space-y-5">
 
-      <!-- 12-Module Spatial Pill Strip (Visible for Manager & Supervisor only) -->
-      <div id="module-strip-wrap" style="display:none" class="hidden glass-panel rounded-2xl p-2 flex-wrap items-center gap-1.5"></div>
+      <!-- Single Consolidated Navigation Bar (Visible for Manager & Supervisor only, Smooth Horizontal Scroll) -->
+      <nav id="module-strip-wrap" style="display:none" class="hidden glass-panel rounded-2xl p-2 flex-nowrap items-center gap-2 overflow-x-auto" aria-label="Operations Navigation Bar"></nav>
 
       <!-- Toast Feedback Banner -->
       <div id="toast-bar" class="hidden glass-panel px-4 py-2.5 rounded-xl font-mono text-xs border"></div>
@@ -1046,15 +1073,15 @@
       await renderActiveModule();
     }
 
+    const CORE_NAV_MODULES = new Set(['overview', 'telemetry', 'roster', 'worker', 'impact']);
+
     function renderModuleNavigation() {
       const role = appState.user.role;
       const cfg = getRoleNavConfig(role);
-      const primaryNav = document.getElementById('primary-nav-bar');
       const workerStatic = document.getElementById('worker-static-header');
       const strip = document.getElementById('module-strip-wrap');
 
       if (!cfg.showTabSwitcher || role === 'worker') {
-        if (primaryNav) primaryNav.remove();
         if (strip) strip.remove();
         if (workerStatic) {
           workerStatic.classList.remove('hidden');
@@ -1067,10 +1094,6 @@
         workerStatic.classList.add('hidden');
         workerStatic.style.display = 'none';
       }
-      if (primaryNav) {
-        primaryNav.classList.remove('hidden');
-        primaryNav.style.display = 'flex';
-      }
       const machCount = (appState?.machines || []).length || 20;
       if (strip) {
         strip.classList.remove('hidden');
@@ -1078,20 +1101,12 @@
         strip.innerHTML = MODULES.filter((m) => m.roles.includes(role))
           .map((m) => {
             const modLabel = m.id === 'telemetry' ? `05 MACHINES (${machCount})` : m.label;
-            return `<button onclick="switchModule('${m.id}')" class="mod-pill ${activeModule === m.id ? 'active' : ''} px-3 py-1.5 rounded-xl border border-white/10 font-mono text-[10px] tracking-wider uppercase text-[#CBD5E1] hover:text-white transition-all">${esc(modLabel)}</button>`;
+            const isCore = CORE_NAV_MODULES.has(m.id);
+            const isActive = activeModule === m.id;
+            return `<button id="nav-tab-${esc(m.id)}" onclick="switchModule('${m.id}')" class="mod-pill ${isCore ? 'mod-pill-core' : 'mod-pill-secondary'} ${isActive ? 'active' : ''} inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-mono text-[10px] tracking-wider uppercase transition-all shrink-0 whitespace-nowrap">${isCore ? '<span class="core-nav-dot" aria-hidden="true"></span>' : ''}${esc(modLabel)}</button>`;
           })
           .join('');
       }
-      ['overview', 'telemetry', 'impact', 'roster', 'worker'].forEach((id) => {
-        const p = document.getElementById(`pill-${id}`);
-        if (!p) return;
-        if (id === 'telemetry') p.textContent = `02 MACHINES (${machCount})`;
-        const allowed = cfg.primaryPills.includes(id);
-        p.style.display = allowed ? '' : 'none';
-        p.className = `nav-pill whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full font-mono text-[10px] tracking-wider uppercase transition-all ${
-          activeModule === id ? 'text-ivory bg-white/15' : 'text-[#CBD5E1] hover:text-ivory'
-        }${allowed ? '' : ' hidden'}`;
-      });
     }
 
     function navigateHome() {
