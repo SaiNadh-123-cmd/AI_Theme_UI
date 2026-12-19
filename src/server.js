@@ -2,7 +2,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { StorageManager, verifyPassword, DEMO_SPECIALIST_WORKERS, getDefaultDemoMachines } = require('./store');
+const { StorageManager, verifyPassword, DEMO_SPECIALIST_WORKERS, getDefaultDemoMachines, createInitialFactoryState } = require('./store');
 const { CSV_TEMPLATE, MACHINE_FLEET_TEMPLATE, WORKER_ROSTER_TEMPLATE, isMachineOperationalStatus, inferSpecialtyFromMachine, parseCsvDataset, serializeValidatedCsv, parseMachineFleetFile, parseWorkerRosterFile } = require('./engines/csvParser');
 const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./engines/riskEngine');
 const { generateExplanation, fetchAiLiveDemandRate, normalizeRoleKey } = require('./engines/aiEngine');
@@ -896,6 +896,28 @@ app.get('/api/state', requireAuth, async (req, res) => {
     teamRoster: fullRoster,
     latestPredictionReport: state.latestPredictionReport || null,
     companyForecast: state.companyForecast || null,
+    defaultCompanyForecast: generateCompany20DayForecast({
+      companyConfig: {
+        symbol: 'DEFAULT',
+        companyName: 'Default Demo Dataset (Smart Plant A)',
+        currency: 'USD',
+        basePrice: 100.0,
+        changePct: 1.4,
+        demandBias: 54,
+        supplyBias: 52,
+      },
+      marketQuote: {
+        symbol: 'DEFAULT',
+        companyName: 'Default Demo Dataset (Smart Plant A)',
+        currency: 'USD',
+        price: 100.0,
+        changePct: 1.4,
+        feedMode: 'Default Demo Data',
+        isSimulated: true,
+      },
+      state,
+      registeredPersonnel: fullRoster,
+    }),
     top10Companies: TOP_10_STOCKS.map((s) => ({ symbol: s.symbol, companyName: s.companyName })),
     machineIncidents: state.machineIncidents || [],
     managerNotifications: state.managerNotifications || [],
@@ -976,6 +998,47 @@ app.post('/api/csv/commit', requireAuth, requireRole('manager', 'supervisor'), a
     details: state.uploadedDatasetMeta.summary,
   });
   res.json({ ok: true, summary: parsed.summary });
+});
+
+app.post('/api/csv/reset', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const baseline = createInitialFactoryState(req.user.factory_code);
+  const now = new Date().toISOString();
+  const actor = req.user.full_name || req.user.email || req.user.employee_id || req.user.role;
+
+  state.records = baseline.records;
+  state.uploadedDatasetMeta = null;
+  state.latestPredictionReport = null;
+  state.activeScenario = null;
+  state.referenceTimeIso = baseline.referenceTimeIso;
+
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  state.managerNotifications.unshift({
+    id: `MNF-CSVRST-${Date.now().toString().slice(-5)}`,
+    type: 'CSV_DATASET_REMOVED',
+    severity: 'Nominal',
+    title: 'Removed Uploaded CSV & Restored Default Baseline Dataset',
+    message: `${actor} removed custom CSV analytics data and restored the default demo records across all roles.`,
+    verified: true,
+    createdAt: now,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'CSV_DATASET_RESET',
+    details: { recordsCount: state.records.length },
+  });
+
+  return res.json({
+    ok: true,
+    uploadedDatasetMeta: null,
+    latestPredictionReport: null,
+    recordsCount: state.records.length,
+  });
 });
 
 // =========================================================================
@@ -2157,6 +2220,70 @@ async function handleCompanyForecastRequest(req, res) {
 app.post('/api/predictions/company-forecast', requireAuth, requireRole('manager', 'supervisor'), handleCompanyForecastRequest);
 app.get('/api/predictions/company-forecast', requireAuth, requireRole('manager', 'supervisor'), handleCompanyForecastRequest);
 
+app.post('/api/predictions/company-forecast/reset', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const baseline = createInitialFactoryState(req.user.factory_code);
+  const fullRoster = await store.listPersonnelRoster(req.user.factory_code, state);
+  const now = new Date().toISOString();
+  const actor = req.user.full_name || req.user.email || req.user.employee_id || req.user.role;
+
+  state.companyForecast = null;
+  state.customers = baseline.customers;
+  state.orders = baseline.orders;
+  state.liveDemand = baseline.liveDemand;
+  state.liveDemandRate = baseline.liveDemandRate;
+
+  const defaultForecast = generateCompany20DayForecast({
+    companyConfig: {
+      symbol: 'DEFAULT',
+      companyName: 'Default Demo Dataset (Smart Plant A)',
+      currency: 'USD',
+      basePrice: 100.0,
+      changePct: 1.4,
+      demandBias: 54,
+      supplyBias: 52,
+    },
+    marketQuote: {
+      symbol: 'DEFAULT',
+      companyName: 'Default Demo Dataset (Smart Plant A)',
+      currency: 'USD',
+      price: 100.0,
+      changePct: 1.4,
+      feedMode: 'Default Demo Data',
+      isSimulated: true,
+    },
+    state,
+    registeredPersonnel: fullRoster,
+  });
+
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  state.managerNotifications.unshift({
+    id: `MNF-CFRST-${Date.now().toString().slice(-5)}`,
+    type: 'COMPANY_FORECAST_RESET',
+    severity: 'Nominal',
+    title: 'Reset Company Intelligence & Customer Analytics to Default Demo Data',
+    message: `${actor} cleared custom company forecast search and restored the default 5-customer demo dataset.`,
+    verified: true,
+    createdAt: now,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'COMPANY_FORECAST_RESET',
+    details: { customersCount: (state.customers || []).length },
+  });
+
+  return res.json({
+    ok: true,
+    companyForecast: null,
+    defaultForecast,
+  });
+});
+
 // =========================================================================
 // TEAM ROSTER / NEW JOINERS (Manager & Supervisor Only)
 // =========================================================================
@@ -2710,6 +2837,38 @@ app.post('/api/workers/upload', requireAuth, requireRole('manager', 'supervisor'
     uploadedCount: parsed.workers.length,
     registeredWorkersCount: fullRoster.filter((p) => p.role === 'worker').length,
     assignments,
+    workerMismatch,
+  });
+});
+
+app.post('/api/workers/reset', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const actor = req.user.full_name || req.user.email || req.user.employee_id || req.user.role;
+  const state = await store.resetUploadedWorkers(req.user.factory_code, actor, req.user.employee_id);
+  const fullRoster = await store.listPersonnelRoster(req.user.factory_code, state);
+  if ((state.machines || []).some((m) => !isMachineOperationalStatus(m.operationalStatus))) {
+    dispatchFleetFaultsBySkill(state, {
+      uploadedBy: actor,
+      filename: 'Default Demo Roster',
+      registeredPersonnel: fullRoster,
+      preserveAccepted: true,
+    });
+    await store.saveFactoryState(req.user.factory_code, state);
+  }
+  const workerMismatch = computeWorkerMismatchInfo(state, fullRoster);
+
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'CUSTOM_WORKERS_RESET',
+    details: { registeredWorkersCount: fullRoster.filter((p) => p.role === 'worker').length },
+  });
+
+  return res.json({
+    ok: true,
+    workerMeta: state.workerMeta,
+    registeredWorkersCount: fullRoster.filter((p) => p.role === 'worker').length,
     workerMismatch,
   });
 });

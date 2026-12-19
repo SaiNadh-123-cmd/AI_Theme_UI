@@ -1029,8 +1029,10 @@
       document.getElementById('hud-storage-badge').textContent = `DB: ${appState.storage.mode.toUpperCase()}`;
 
       const cfg = getRoleNavConfig(u.role);
-      if (appState.companyForecast && !companyForecastState) {
+      if (appState.companyForecast) {
         companyForecastState = appState.companyForecast;
+      } else {
+        companyForecastState = null;
       }
       if (u.role === 'worker') {
         activeModule = resolveModuleFromUrl('worker');
@@ -1158,12 +1160,11 @@
         case 'escalations': root.innerHTML = renderEscalationsModule(); break;
         case 'records': root.innerHTML = renderRecordsModule(); break;
         case 'impact':
-          if (!companyForecastState && !companyForecastLoading && (appState.user.role === 'manager' || appState.user.role === 'supervisor')) {
-            loadCompany20DayForecast(stockWidgetState?.symbol || 'NVDA', { syncWidget: false });
-          }
           root.innerHTML = renderImpactModule();
           requestAnimationFrame(() => {
-            if (impactViewMode === 'company' && companyForecastState) renderCompanyForecastCharts();
+            if (impactViewMode === 'company' && (companyForecastState || appState?.companyForecast || appState?.defaultCompanyForecast)) {
+              renderCompanyForecastCharts();
+            }
             if (csvAnalyticsState) renderCsvAnalyticsCharts();
           });
           break;
@@ -1197,7 +1198,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <button type="button" onclick="downloadCustomFleetTemplate('csv')" class="px-3 py-1.5 rounded-xl glass-panel border border-white/15 font-mono text-[10px] text-[#E2E8F0] hover:text-white">Download Sample Template</button>
-              <button id="btn-reset-demo-fleet-${idSuffix}" type="button" onclick="resetToDefaultFleet()" class="px-3 py-1.5 rounded-xl ${fm.isCustom ? 'bg-amber-500/20 border border-amber-400/50 text-amber-200' : 'glass-panel text-[#CBD5E1]'} font-mono text-[10px] font-semibold">Reset to Default Demo Fleet</button>
+              ${fm.isCustom ? `<button id="btn-reset-demo-fleet-${idSuffix}" type="button" onclick="resetToDefaultFleet()" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-mono text-[10px] font-semibold">Remove CSV &amp; Restore Default</button>` : `<button id="btn-reset-demo-fleet-${idSuffix}" type="button" onclick="resetToDefaultFleet()" class="px-3 py-1.5 rounded-xl glass-panel text-[#CBD5E1] font-mono text-[10px] font-semibold">Reset to Default Demo Fleet</button>`}
             </div>
           </div>
 
@@ -1984,12 +1985,13 @@
       const wm = appState?.workerMeta || appState?.workerView?.workerMeta || { isCustom: false };
       const regCount = appState?.workforceOverview?.registeredWorkersCount ?? (appState?.registeredWorkers || []).length ?? appState?.workerView?.registeredWorkersCount ?? 0;
       if (wm.isCustom) {
-        return `<span id="worker-mode-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-mono text-[10px] font-semibold">Custom Company Workers Active • ${esc(wm.filename || 'custom')} (${regCount} in DB)</span>`;
+        return `<span id="worker-mode-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-mono text-[10px] font-semibold">Custom CSV Active • ${esc(wm.filename || 'custom')} (${regCount} in DB)</span>`;
       }
-      return `<span id="worker-mode-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-sky-500/20 border-sky-400/45 text-sky-200 font-mono text-[10px] font-semibold">Current Registered Database Workers (${regCount} in DB)</span>`;
+      return `<span id="worker-mode-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-sky-500/20 border-sky-400/45 text-sky-200 font-mono text-[10px] font-semibold">Default Demo Data • Current Registered Database Workers (${regCount} in DB)</span>`;
     }
 
     function renderWorkerDataUploadCard(idSuffix = 'wp') {
+      const wm = appState?.workerMeta || appState?.workerView?.workerMeta || { isCustom: false };
       return `
         <div id="worker-data-upload-card-${idSuffix}" class="glass-panel rounded-2xl p-5 space-y-3 border accent-border text-xs">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
@@ -2002,6 +2004,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <button type="button" onclick="downloadCustomWorkersTemplate('csv')" class="px-3 py-1.5 rounded-xl glass-panel border border-white/15 font-mono text-[10px] text-[#E2E8F0] hover:text-white">Download Sample Worker Template</button>
+              ${wm.isCustom ? `<button id="btn-reset-workers-csv-${idSuffix}" type="button" onclick="resetUploadedWorkersRoster()" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-mono text-[10px] font-semibold">Remove CSV &amp; Restore Default</button>` : ''}
               <label for="custom-workers-file-${idSuffix}" class="cursor-pointer px-4 py-2 rounded-xl bg-ivory text-obsidian font-mono text-xs font-semibold hover:bg-white">Upload Workers CSV / JSON</label>
               <input id="custom-workers-file-${idSuffix}" type="file" accept=".csv,.json,text/csv,application/json" onchange="handleCustomWorkersFileUpload(event)" class="hidden" />
             </div>
@@ -2526,17 +2529,22 @@
     }
 
     function renderRecordsModule() {
+      const hasCustomOpsCsv = Boolean(appState.uploadedDatasetMeta || appState.latestPredictionReport || csvPreviewData || (csvRawBuffer && csvRawBuffer.trim()));
       return `
         <div class="glass-panel rounded-2xl p-5 space-y-3 text-xs">
-          <div class="flex flex-wrap justify-between gap-2">
-            <h1 class="font-display text-xl font-medium text-white">CSV Upload, Edge-Case Validator &amp; Audit Trail</h1>
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="font-display text-xl font-medium text-white">CSV Upload, Edge-Case Validator &amp; Audit Trail</h1>
+              <span class="px-2.5 py-0.5 rounded-full border font-mono text-[10px] font-semibold ${appState.uploadedDatasetMeta ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-amber-500/20 border-amber-400/45 text-amber-200'}">${appState.uploadedDatasetMeta ? `Custom CSV Active • ${esc(appState.uploadedDatasetMeta.filename)}` : 'Default Demo Data'}</span>
+            </div>
             <div class="flex flex-wrap gap-2">
+              ${hasCustomOpsCsv ? `<button id="btn-remove-ops-csv" type="button" onclick="removeOperationsCsv()" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-mono text-[10px] font-semibold">Remove CSV &amp; Restore Default</button>` : ''}
               <button onclick="loadEdgeSampleCsv()" class="px-3 py-1.5 rounded-xl accent-soft-bg border accent-border text-white font-mono">Load Edge-Case CSV (96 rows)</button>
               <a href="/api/csv/template" class="px-3 py-1.5 rounded-xl glass-panel text-[#CBD5E1] font-mono">Template</a>
               <a href="/api/csv/export" class="px-3 py-1.5 rounded-xl glass-panel text-[#CBD5E1] font-mono">Export CSV</a>
             </div>
           </div>
-          <input type="file" accept=".csv,text/csv" onchange="handleCsvFilePick(event)" class="block text-[#CBD5E1]" />
+          <input id="records-csv-file" type="file" accept=".csv,text/csv" onchange="handleCsvFilePick(event)" class="block text-[#CBD5E1]" />
           <textarea id="csv-paste-area" rows="5" placeholder="Paste CSV rows..." class="fg-input w-full rounded-xl p-3 font-mono text-[11px]">${esc(csvRawBuffer)}</textarea>
           <div class="flex flex-wrap gap-2">
             <button onclick="previewCsv()" class="px-4 py-2 rounded-xl glass-panel font-mono text-white">PREVIEW</button>
@@ -2552,7 +2560,9 @@
 
     // 12. COMPANY INTELLIGENCE & 20-DAY PREDICTIVE GROWTH ENGINE + CSV ANALYTICS + BUSINESS IMPACT
     function renderCompanyForecastSection() {
-      const cf = companyForecastState || appState.companyForecast;
+      const customCf = companyForecastState || appState.companyForecast || null;
+      const cf = customCf || appState.defaultCompanyForecast || null;
+      const hasCustomCompany = Boolean(customCf);
       const top10 = appState.top10Companies || [
         { symbol: 'NVDA', companyName: 'NVIDIA Corp.' },
         { symbol: 'AAPL', companyName: 'Apple Inc.' },
@@ -2565,7 +2575,7 @@
         { symbol: 'TSM', companyName: 'Taiwan Semiconductor' },
         { symbol: 'LLY', companyName: 'Eli Lilly and Co.' },
       ];
-      const activeSym = cf?.company?.symbol || stockWidgetState?.symbol || 'NVDA';
+      const activeSym = hasCustomCompany ? customCf.company?.symbol : '';
       const priorityBadge = (pri) => {
         if (pri === 'CRITICAL') return 'bg-rose-500/20 text-rose-200 border-rose-400/50';
         if (pri === 'HIGH') return 'bg-amber-500/20 text-amber-200 border-amber-400/50';
@@ -2577,8 +2587,11 @@
         <div id="company-20day-intelligence" class="glass-panel rounded-2xl p-5 space-y-5 text-xs">
           <!-- Top Mode Switcher & Title -->
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5">
-            <div>
-              <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">COMPANY INTELLIGENCE &amp; 20-DAY PREDICTIVE GROWTH ENGINE</div>
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">COMPANY INTELLIGENCE &amp; 20-DAY PREDICTIVE GROWTH ENGINE</span>
+                <span id="company-forecast-mode-badge" class="px-2.5 py-0.5 rounded-full border font-mono text-[10px] font-semibold ${hasCustomCompany ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-amber-500/20 border-amber-400/45 text-amber-200'}">${hasCustomCompany ? `Custom Company Active: ${esc(cf.company.companyName)} (${esc(cf.company.symbol)})` : 'Default Demo Data'}</span>
+              </div>
               <h1 class="font-display text-xl sm:text-2xl font-medium text-white">20-Day Demand Forecast, Workforce Delta, Prescriptive Actions &amp; Analytics</h1>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -2587,16 +2600,17 @@
             </div>
           </div>
 
-          <!-- Select or Search Company Bar + Quick-Select Chips Synced with Live Feed -->
+          <!-- Select or Search Company Bar + Quick-Select Chips Synced with Live Feed + Reset to Default -->
           <div class="rounded-xl bg-[#040712]/80 border border-white/15 p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="font-mono text-[10px] uppercase tracking-[0.14em] accent-text font-semibold">Select or Search Company (Synced with Live Market Feed)</div>
-              <span class="font-mono text-[10px] text-[#CBD5E1]">${cf ? `${esc(cf.company.companyName)} (${esc(cf.company.symbol)}) • ${esc(cf.company.feedMode)}` : 'Select a company below'}</span>
+              <span class="font-mono text-[10px] text-[#CBD5E1]">${cf ? `${esc(cf.company.companyName)} (${esc(cf.company.symbol)}) • ${esc(cf.company.feedMode)}` : 'Default Demo Data'}</span>
             </div>
 
             <form onsubmit="submitCompanyForecastSearch(event)" class="flex flex-col sm:flex-row gap-2">
-              <input id="company-forecast-search" type="text" value="${esc(companySearchDraft)}" oninput="companySearchDraft=this.value" placeholder="Type any company name or ticker (e.g. NVDA, Rivian, Siemens, Toyota)..." class="fg-input flex-1 rounded-xl px-3.5 py-2 font-mono text-xs text-white" />
+              <input id="company-forecast-search" type="text" value="${esc(companySearchDraft)}" oninput="companySearchDraft=this.value" placeholder="Type any company name or ticker (e.g. NVDA, Rivian, Siemens, TSLA)..." class="fg-input flex-1 rounded-xl px-3.5 py-2 font-mono text-xs text-white" />
               <button id="btn-generate-company-forecast" type="submit" ${companyForecastLoading ? 'disabled' : ''} class="px-5 py-2 rounded-xl bg-ivory text-obsidian font-mono text-xs font-semibold hover:bg-white shrink-0 disabled:opacity-60">${companyForecastLoading ? 'COMPUTING FORECAST...' : 'Generate 20-Day Forecast'}</button>
+              <button id="btn-reset-company-forecast" type="button" onclick="resetCompanyForecastToDefault()" class="px-4 py-2 rounded-xl ${hasCustomCompany ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200' : 'glass-panel border border-white/15 text-[#CBD5E1] hover:text-white'} font-mono text-xs font-semibold shrink-0">Reset to Default</button>
             </form>
 
             <div class="flex flex-wrap items-center gap-1.5">
@@ -2710,6 +2724,8 @@
       const customers = appState.evaluation.customerAnalytics || [];
       const pr = appState.latestPredictionReport;
       const ca = csvAnalyticsState;
+      const hasCustomOpsCsv = Boolean(appState.uploadedDatasetMeta || pr || ca || (csvRawBuffer && csvRawBuffer.trim()));
+      const customCf = companyForecastState || appState.companyForecast || null;
 
       return `
         ${impactViewMode === 'company' ? renderCompanyForecastSection() : ''}
@@ -2717,12 +2733,16 @@
         <!-- CSV Upload & Auto-Generated Visual Analytics + Today/Tomorrow Demand Prediction (Secondary Tab) -->
         <div id="csv-upload-analytics-panel" class="glass-panel rounded-2xl p-5 space-y-4 text-xs ${impactViewMode === 'csv' ? '' : 'hidden'}">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
-            <div>
-              <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">MANAGER CSV ANALYTICS &amp; AI FUTURE PREDICTION DASHBOARD</div>
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">MANAGER CSV ANALYTICS &amp; AI FUTURE PREDICTION DASHBOARD</span>
+                <span id="pred-csv-mode-badge" class="px-2.5 py-0.5 rounded-full border font-mono text-[10px] font-semibold ${hasCustomOpsCsv ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-amber-500/20 border-amber-400/45 text-amber-200'}">${hasCustomOpsCsv ? `Custom CSV Active${ca?.filename ? ` • ${esc(ca.filename)}` : appState.uploadedDatasetMeta?.filename ? ` • ${esc(appState.uploadedDatasetMeta.filename)}` : ''}` : 'Default Demo Data'}</span>
+              </div>
               <h2 class="font-display text-xl font-medium text-white">CSV Upload, Bar/Pie Charts, Today &amp; Tomorrow Demand Forecast &amp; Failure Risk</h2>
             </div>
             <div class="flex flex-wrap gap-2">
               ${impactViewMode !== 'company' ? `<button type="button" onclick="impactViewMode='company'; renderActiveModule();" class="px-3.5 py-2 rounded-xl glass-panel border accent-border font-mono text-white">&larr; Company 20-Day Forecast</button>` : ''}
+              ${hasCustomOpsCsv ? `<button id="btn-remove-pred-csv" type="button" onclick="removeOperationsCsv()" class="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-mono text-[11px] font-semibold">Remove CSV &amp; Restore Default</button>` : ''}
               <button onclick="runCsvPredictionAnalysis(true)" id="btn-run-prediction" class="px-4 py-2 rounded-xl bg-ivory text-obsidian font-mono font-semibold hover:bg-white">PREDICT FROM CSV / ACTIVE DATA</button>
               <button onclick="loadEdgeAndPredict()" class="px-3 py-2 rounded-xl accent-soft-bg border accent-border font-mono text-white">LOAD EDGE CSV &amp; PREDICT</button>
             </div>
@@ -2899,7 +2919,14 @@
         </div>
 
         <div class="glass-panel rounded-2xl p-5 space-y-4 text-xs">
-          <h2 class="font-display text-lg font-medium text-white">Business Impact &amp; Sample Customer Analytics / Prediction</h2>
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="font-display text-lg font-medium text-white">Business Impact &amp; Sample Customer Analytics / Prediction</h2>
+              <span class="px-2.5 py-0.5 rounded-full border font-mono text-[10px] font-semibold ${customCf ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-amber-500/20 border-amber-400/45 text-amber-200'}">${customCf ? `Custom Company Active (${esc(customCf.company.symbol)})` : 'Default Demo Data'}</span>
+            </div>
+            <button id="btn-reset-customer-forecast" type="button" onclick="resetCompanyForecastToDefault()" class="px-3 py-1.5 rounded-xl ${customCf ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200' : 'glass-panel border border-white/15 text-[#CBD5E1] hover:text-white'} font-mono text-[10px] font-semibold">Reset to Default</button>
+          </div>
+          ${customCf ? `<div class="rounded-xl bg-[#040712]/80 border border-sky-400/35 p-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]"><span class="text-white">Active Company Prediction: <strong class="accent-text">${esc(customCf.company.companyName)} (${esc(customCf.company.symbol)})</strong> • 20d Projected: <strong class="text-emerald-300">${customCf.kpis.projected20DayDemandTotal.toLocaleString()}u (${customCf.kpis.growthRatePct >= 0 ? '+' : ''}${customCf.kpis.growthRatePct}%)</strong></span><button type="button" onclick="resetCompanyForecastToDefault()" class="text-amber-300 underline hover:text-amber-200">Clear Custom Company</button></div>` : ''}
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div class="rounded-xl bg-[#040712]/70 border border-white/10 p-4 space-y-1"><div class="font-mono accent-text font-semibold">OBSERVED</div><div>Disruptions: ${bi.observed.disruptionsDetected} • Completed Actions: ${bi.observed.actionsCompleted}</div></div>
             <div class="rounded-xl bg-[#040712]/70 border border-white/10 p-4 space-y-1"><div class="font-mono text-amber-300 font-semibold">ESTIMATED EXPOSURE</div><div>Units at Risk: ${bi.estimated.productionQuantityAtRisk} • Value: $${bi.estimated.estimatedOrderValueAtRiskUsd.toLocaleString()}</div></div>
@@ -3504,8 +3531,48 @@
       await loadCompany20DayForecast(q, { syncWidget: false, showBanner: true });
     }
 
+    async function resetCompanyForecastToDefault() {
+      try {
+        companyForecastLoading = true;
+        await api('/api/predictions/company-forecast/reset', { method: 'POST' });
+        companyForecastState = null;
+        companySearchDraft = '';
+        const inp = document.getElementById('company-forecast-search');
+        if (inp) inp.value = '';
+        const stockInp = document.getElementById('stock-search-input');
+        if (stockInp) stockInp.value = '';
+        stockWidgetState.symbol = 'AAPL';
+        await refreshStockWidget();
+        await refreshState();
+        notifyRealtimeTabs();
+        showToast('Company Intelligence & Customer Analytics reset to Default Demo Data.');
+      } catch (err) {
+        showToast(err.message || 'Unable to reset company forecast.', true);
+      } finally {
+        companyForecastLoading = false;
+      }
+    }
+
+    async function removeOperationsCsv() {
+      try {
+        await api('/api/csv/reset', { method: 'POST' });
+        csvRawBuffer = '';
+        csvPreviewData = null;
+        csvAnalyticsState = null;
+        ['pred-csv-file', 'records-csv-file'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.value = '';
+        });
+        await refreshState();
+        notifyRealtimeTabs();
+        showToast('Removed uploaded CSV & restored Default Demo Data.');
+      } catch (err) {
+        showToast(err.message || 'Unable to remove uploaded CSV.', true);
+      }
+    }
+
     function renderCompanyForecastCharts() {
-      const cf = companyForecastState || appState?.companyForecast;
+      const cf = companyForecastState || appState?.companyForecast || appState?.defaultCompanyForecast;
       if (!cf) return;
       drawCompany20DayBarChart('company-20d-bar-chart', cf.days || [], cf.kpis?.currentPlantCapacityDaily || 2000);
       drawCompany20DayDensityChart('company-20d-density-chart', cf.days || []);
@@ -3944,6 +4011,17 @@
 
     function downloadCustomWorkersTemplate(fmt = 'csv') {
       window.location.href = `/api/workers/template?format=${encodeURIComponent(fmt)}`;
+    }
+
+    async function resetUploadedWorkersRoster() {
+      try {
+        await api('/api/workers/reset', { method: 'POST' });
+        await refreshState();
+        notifyRealtimeTabs();
+        showToast('Removed Workers CSV & restored Current Registered Database Workers.');
+      } catch (err) {
+        showToast(err.message || 'Unable to reset workers CSV.', true);
+      }
     }
     async function saveThresholds(e) { e.preventDefault(); try { const r = await api('/api/thresholds', { method: 'PUT', body: JSON.stringify({ tempWarningC: Number(document.getElementById('th-tw').value), tempCriticalC: Number(document.getElementById('th-tc').value), vibWarningMmS: Number(document.getElementById('th-vw').value), vibCriticalMmS: Number(document.getElementById('th-vc').value), defectWarnPct: Number(document.getElementById('th-dw').value), criticalCutoff: Number(document.getElementById('th-cc').value), highCutoff: Number(document.getElementById('th-hc').value) }) }); await refreshState(); showToast(`Saved (${r.changes.length} risk changes).`); } catch (e) { showToast(e.message, true); } }
     async function resetThresholds() { if (!confirm('Restore default thresholds?')) return; try { await api('/api/thresholds/reset', { method: 'POST' }); await refreshState(); showToast('Defaults restored.'); } catch (e) { showToast(e.message, true); } }

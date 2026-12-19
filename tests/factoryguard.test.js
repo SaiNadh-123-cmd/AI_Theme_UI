@@ -1309,5 +1309,128 @@ test('17. Company Intelligence & 20-Day Predictive Growth Engine (KPIs, Actions,
   assert.ok(dashHtml.includes('CSV Upload &amp; Data Analytics'));
 });
 
+test('18. Dedicated Remove CSV & Restore Default + Company Forecast Reset to Default (Preserves Auth Session & Syncs Across Roles)', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-102', password: 'worker102' }),
+  });
+  assert.equal(wIn.status, 200);
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  // 1. Workers CSV Upload -> Remove CSV & Restore Default keeps session intact and removes custom uploaded workers
+  const wCsv = [
+    'Full Name,Employee ID,Email,Skill / Specialty,Shift,Assigned Machine/Zone',
+    'Temp Worker One,EMP-881,tmp881@co.io,Electrician,Day,M-01',
+    'Temp Worker Two,EMP-882,tmp882@co.io,Welder,Night,M-13',
+  ].join('\n');
+  const wUp = await httpJson('/api/workers/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ filename: 'temp_workers.csv', rawText: wCsv }),
+  });
+  assert.equal(wUp.status, 200);
+  assert.equal(wUp.body.workerMeta.isCustom, true);
+
+  const wReset = await httpJson('/api/workers/reset', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+  });
+  assert.equal(wReset.status, 200);
+  assert.equal(wReset.body.workerMeta.isCustom, false);
+  const stAfterWReset = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(stAfterWReset.status, 200);
+  assert.equal(stAfterWReset.body.registeredWorkers.some((w) => w.employeeId === 'EMP-881' || w.employeeId === 'EMP-882'), false);
+  assert.ok(stAfterWReset.body.registeredWorkers.some((w) => w.employeeId === 'EMP-102'));
+
+  // 2. Fleet CSV Upload -> Remove CSV & Restore Default syncs to Worker Portal without logout
+  const fCsv = [
+    'Machine ID,Machine Name,Type/Category,Sector,Capacity/Load,Operational_Status,Required_Specialty,Capabilities',
+    'RM-01,Custom Temp Mill,CNC-5Axis,Sector B,100/50,Operational,,5-Axis',
+  ].join('\n');
+  const fUp = await httpJson('/api/fleet/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ filename: 'temp_fleet.csv', rawText: fCsv }),
+  });
+  assert.equal(fUp.status, 200);
+  assert.equal(fUp.body.machinesCount, 1);
+
+  const fReset = await httpJson('/api/fleet/reset', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+  });
+  assert.equal(fReset.status, 200);
+  assert.equal(fReset.body.machinesCount, 20);
+  assert.equal(fReset.body.fleetMeta.isCustom, false);
+  const workerSyncSt = await httpJson('/api/state', { headers: { Cookie: workerCookie } });
+  assert.equal(workerSyncSt.status, 200);
+  assert.equal(workerSyncSt.body.workerView.machines.length, 20);
+
+  // 3. Operations / Predictions CSV Upload -> POST /api/csv/reset restores baseline records
+  const opsCsv = [
+    'Timestamp,Machine,Order,Temp (°C),Vib (mm/s),Output / Plan,Defects,Mat (Avail/Req),Workers,Deadline',
+    '2026-12-15T10:00:00+05:30,M-01,ORD-4082,76,2.1,90/100,1,120/100,4/4,2026-12-16T18:00:00+05:30',
+  ].join('\n');
+  const predUp = await httpJson('/api/predictions/analyze-csv', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ filename: 'ops_custom.csv', csvText: opsCsv, commitDataset: true }),
+  });
+  assert.equal(predUp.status, 200);
+
+  const csvReset = await httpJson('/api/csv/reset', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+  });
+  assert.equal(csvReset.status, 200);
+  assert.equal(csvReset.body.uploadedDatasetMeta, null);
+  assert.equal(csvReset.body.latestPredictionReport, null);
+  assert.equal(csvReset.body.recordsCount, 6);
+
+  // 4. Custom Company Forecast (TCS.NS) -> Reset to Default restores default demo dataset & 5 baseline customers
+  const tcsRes = await httpJson('/api/predictions/company-forecast', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ companyQuery: 'TCS.NS' }),
+  });
+  assert.equal(tcsRes.status, 200);
+
+  const cfReset = await httpJson('/api/predictions/company-forecast/reset', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+  });
+  assert.equal(cfReset.status, 200);
+  assert.equal(cfReset.body.companyForecast, null);
+  assert.equal(cfReset.body.defaultForecast.company.symbol, 'DEFAULT');
+  assert.equal(cfReset.body.defaultForecast.days.length, 20);
+
+  const mgrFinal = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(mgrFinal.status, 200);
+  assert.equal(mgrFinal.body.companyForecast, null);
+  assert.equal(mgrFinal.body.defaultCompanyForecast.days.length, 20);
+  const custNames = mgrFinal.body.evaluation.customerAnalytics.map((c) => c.companyName);
+  for (const name of ['Apex Mobility Powertrain', 'Bharat Heavy Electricals', 'Mahindra Aero Structures', 'Larsen Precision Systems', 'Reliance Energy Storage']) {
+    assert.ok(custNames.includes(name), `Expected default customer ${name}`);
+  }
+
+  // Verify dashboard HTML contains all dedicated Remove CSV & Reset to Default controls
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
+  assert.ok(dashHtml.includes('Remove CSV &amp; Restore Default'));
+  assert.ok(dashHtml.includes('Reset to Default'));
+  assert.ok(dashHtml.includes('btn-reset-company-forecast'));
+  assert.ok(dashHtml.includes('btn-reset-customer-forecast'));
+  assert.ok(dashHtml.includes('btn-remove-ops-csv'));
+  assert.ok(dashHtml.includes('btn-remove-pred-csv'));
+  assert.ok(dashHtml.includes('resetUploadedWorkersRoster'));
+});
+
+
 
 

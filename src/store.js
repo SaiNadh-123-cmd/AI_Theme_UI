@@ -641,16 +641,115 @@ class StorageManager {
       else state.teamRoster.unshift(rosterEntry);
     }
 
+    const priorUploadedIds = Array.isArray(state.workerMeta?.uploadedEmployeeIds) ? state.workerMeta.uploadedEmployeeIds : [];
+    const nextUploadedIds = [...new Set([...priorUploadedIds, ...uploadedWorkers.map((w) => String(w.employeeId || '').trim()).filter(Boolean)])];
+
     state.workerMeta = {
       isCustom: true,
       modeLabel: 'Custom Company Workers Active',
       filename,
       uploadedCount: uploadedWorkers.length,
+      uploadedEmployeeIds: nextUploadedIds,
       uploadedAt: now,
       uploadedBy: actorLabel || 'Manager',
     };
 
     if (this.mode !== 'postgres') this._saveFileDb();
+    return state;
+  }
+
+  async resetUploadedWorkers(factoryCode, actorLabel, preserveEmpId = null) {
+    const state = await this.getFactoryState(factoryCode);
+    const now = new Date().toISOString();
+    const demoIds = new Set(DEMO_SPECIALIST_WORKERS.map((d) => d.employeeId.toLowerCase()));
+    const selfId = String(preserveEmpId || '').trim().toLowerCase();
+
+    const uploadedIdsFromRoster = (state.teamRoster || [])
+      .filter((r) => String(r.source || '').startsWith('Uploaded ('))
+      .map((r) => String(r.employeeId || '').trim().toLowerCase())
+      .filter(Boolean);
+    const uploadedIdsFromMeta = (state.workerMeta?.uploadedEmployeeIds || [])
+      .map((id) => String(id || '').trim().toLowerCase())
+      .filter(Boolean);
+    const removeIds = new Set(
+      [...uploadedIdsFromRoster, ...uploadedIdsFromMeta].filter((id) => !demoIds.has(id) && (!selfId || id !== selfId))
+    );
+
+    if (removeIds.size > 0) {
+      if (this.mode === 'postgres') {
+        await this.pool.query(
+          `DELETE FROM users WHERE factory_code = $1 AND role = 'worker' AND LOWER(employee_id) = ANY($2::text[])`,
+          [factoryCode, [...removeIds]]
+        );
+      } else {
+        this.memDb.users = (this.memDb.users || []).filter(
+          (u) =>
+            !(
+              u.factory_code === factoryCode &&
+              u.role === 'worker' &&
+              u.employee_id &&
+              removeIds.has(String(u.employee_id).toLowerCase())
+            )
+        );
+      }
+    }
+
+    const baselineWorkers = createInitialFactoryState(factoryCode).workers;
+    const registeredNonUploaded = (state.teamRoster || []).filter(
+      (r) => r.role === 'worker' && !String(r.source || '').startsWith('Uploaded (') && r.employeeId && !removeIds.has(String(r.employeeId).toLowerCase())
+    );
+    state.workers = baselineWorkers.map((w) => ({ ...w }));
+    for (const r of registeredNonUploaded) {
+      if (!state.workers.some((w) => w.employeeId.toLowerCase() === r.employeeId.toLowerCase())) {
+        state.workers.push({
+          employeeId: r.employeeId,
+          fullName: r.fullName,
+          skill: r.skill || 'Fabricator',
+          qualification: 'Certified Operator',
+          experienceYears: 3,
+          sector: r.zone || 'Sector A — Fabrication',
+          site: 'Site A',
+          shift: r.shift || 'Day',
+          availability: 'Available',
+          attendance: 'Present',
+          assignedMachineId: null,
+          assignedTaskId: null,
+          joinedAt: r.joinedAt,
+        });
+      }
+    }
+
+    state.teamRoster = (state.teamRoster || []).filter((r) => !String(r.source || '').startsWith('Uploaded ('));
+    if (removeIds.size > 0) {
+      for (const m of state.machines || []) {
+        if (Array.isArray(m.assignedMembers)) {
+          m.assignedMembers = m.assignedMembers.filter((id) => !removeIds.has(String(id || '').toLowerCase()));
+        }
+      }
+    }
+
+    state.workerMeta = {
+      isCustom: false,
+      modeLabel: 'Current Registered Database Workers',
+      filename: null,
+      uploadedCount: 0,
+      uploadedEmployeeIds: [],
+      uploadedAt: null,
+      uploadedBy: null,
+    };
+
+    if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+    state.managerNotifications.unshift({
+      id: `MNF-WRST-${Date.now().toString().slice(-5)}`,
+      type: 'WORKERS_CSV_REMOVED',
+      severity: 'Nominal',
+      title: 'Removed Workers CSV & Restored Default Roster',
+      message: `${actorLabel || 'Manager'} removed custom uploaded worker CSV data and restored baseline database workers across all views.`,
+      verified: true,
+      createdAt: now,
+    });
+
+    await this.saveFactoryState(factoryCode, state);
     return state;
   }
 
