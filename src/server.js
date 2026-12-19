@@ -399,6 +399,39 @@ app.get(['/', '/dashboard'], async (req, res) => {
 // =========================================================================
 // AUTHENTICATION & REGISTRATION (Worker / Supervisor / Manager)
 // =========================================================================
+function setUserPresenceInState(state, user, { isOnline, availability = null } = {}) {
+  if (!state || !user) return;
+  if (!state.presenceByUser || typeof state.presenceByUser !== 'object') state.presenceByUser = {};
+  const now = new Date().toISOString();
+  const keys = [
+    user.employee_id ? String(user.employee_id).trim().toLowerCase() : null,
+    user.email ? String(user.email).trim().toLowerCase() : null,
+    `usr-${user.id}`,
+  ].filter(Boolean);
+  const availVal = availability || (isOnline ? 'Available' : 'Offline');
+  const statusStr = isOnline ? (availVal === 'Unavailable' ? 'Unavailable' : 'Online') : 'Offline';
+  const entry = {
+    isOnline: Boolean(isOnline),
+    status: statusStr,
+    availability: availVal,
+    lastActiveAt: now,
+    role: user.role,
+    employeeId: user.employee_id || null,
+    fullName: user.full_name,
+  };
+  for (const k of keys) state.presenceByUser[k] = entry;
+
+  if (user.role === 'worker' && user.employee_id && Array.isArray(state.workers)) {
+    const w = state.workers.find((x) => x.employeeId.toLowerCase() === user.employee_id.toLowerCase());
+    if (w) {
+      w.isOnline = Boolean(isOnline);
+      w.presenceStatus = statusStr;
+      if (availability) w.availability = availability;
+      else if (isOnline && w.availability === 'Offline') w.availability = 'Available';
+    }
+  }
+}
+
 app.post('/api/auth/signup', async (req, res) => {
   const role = ['worker', 'supervisor', 'manager'].includes(req.body.role) ? req.body.role : null;
   if (!role) return res.status(400).json({ error: 'Invalid role selected.' });
@@ -462,6 +495,7 @@ app.post('/api/auth/signup', async (req, res) => {
       shift: String(req.body.shift || 'Day'),
       password,
     });
+
     if (user.role === 'worker' && user.employee_id) {
       const st = await store.getFactoryState(user.factory_code);
       const wRec = (st.workers || []).find((w) => w.employeeId.toLowerCase() === user.employee_id.toLowerCase());
@@ -471,8 +505,13 @@ app.post('/api/auth/signup', async (req, res) => {
         const machInFleet = (st.machines || []).some((m) => m.id === wRec.assignedMachineId);
         if (!machInFleet) wRec.assignedMachineId = null;
         assignWorkerBySkillToFleet(st, wRec);
-        await store.saveFactoryState(user.factory_code, st);
       }
+      setUserPresenceInState(st, user, { isOnline: true, availability: 'Available' });
+      await store.saveFactoryState(user.factory_code, st);
+    } else if (user.role === 'supervisor') {
+      const st = await store.getFactoryState(user.factory_code);
+      setUserPresenceInState(st, user, { isOnline: true, availability: 'Available' });
+      await store.saveFactoryState(user.factory_code, st);
     }
     const token = await store.createSession(user.id);
     setSessionCookie(res, token);
@@ -591,6 +630,7 @@ app.post('/api/auth/signin', async (req, res) => {
         createdAt: loginTime,
       });
     }
+    setUserPresenceInState(st, user, { isOnline: true, availability: 'Available' });
     await store.saveFactoryState(user.factory_code, st);
   } else if (user.role === 'supervisor') {
     const st = await store.getFactoryState(user.factory_code);
@@ -614,11 +654,14 @@ app.post('/api/auth/signin', async (req, res) => {
       lastLoginAt: loginTime,
       hasLoggedIn: true,
       portalStatus: 'Active / Logged In',
+      isOnline: true,
+      presenceStatus: 'Online',
       isNew: Boolean(user.created_at && Date.now() - Date.parse(user.created_at) <= 86400000),
       source: 'Registered Database User',
     };
     if (rIdx >= 0) st.teamRoster[rIdx] = { ...st.teamRoster[rIdx], ...supObj };
     else st.teamRoster.unshift(supObj);
+    setUserPresenceInState(st, user, { isOnline: true, availability: 'Available' });
     await store.saveFactoryState(user.factory_code, st);
   }
 
@@ -649,8 +692,18 @@ app.get('/api/auth/me', async (req, res) => {
 
 app.post('/api/auth/signout', async (req, res) => {
   const cookies = parseCookies(req.headers.cookie);
-  if (cookies[SESSION_COOKIE]) {
-    await store.deleteSession(cookies[SESSION_COOKIE]);
+  const token = cookies[SESSION_COOKIE];
+  if (token) {
+    const signingOutUser = await store.getUserBySession(token);
+    await store.deleteSession(token);
+    if (signingOutUser && signingOutUser.factory_code) {
+      const stillActive = await store.hasActiveSessionForUser(signingOutUser.id);
+      if (!stillActive) {
+        const st = await store.getFactoryState(signingOutUser.factory_code);
+        setUserPresenceInState(st, signingOutUser, { isOnline: false, availability: 'Offline' });
+        await store.saveFactoryState(signingOutUser.factory_code, st);
+      }
+    }
   }
   clearSessionCookie(res);
   res.json({ ok: true });
@@ -730,20 +783,25 @@ app.get('/api/state', requireAuth, async (req, res) => {
   // Worker RBAC view: hides factory-wide financial analytics & management reports
   if (req.user.role === 'worker') {
     const empId = req.user.employee_id;
-    const rawWorkerProfile =
-      (state.workers || []).find((w) => w.employeeId.toLowerCase() === String(empId || '').toLowerCase()) || {
-        employeeId: empId,
-        fullName: req.user.full_name,
-        skill: (req.user.skills && req.user.skills[0]) || 'Mechanical Technician',
-        qualification: 'Certified Operator',
-        sector: req.user.sector || 'Sector A — Fabrication',
-        site: 'Site A',
-        shift: req.user.shift || 'Day',
-        availability: 'Available',
-        attendance: 'Present',
-        assignedMachineId: null,
-        assignedTaskId: null,
-      };
+    const foundWorker = (state.workers || []).find(
+      (w) => w.employeeId.toLowerCase() === String(empId || '').toLowerCase()
+    );
+    const rawWorkerProfile = {
+      ...(foundWorker || {}),
+      employeeId: empId,
+      fullName: req.user.full_name || foundWorker?.fullName || empId,
+      skill: (req.user.skills && req.user.skills[0]) || foundWorker?.skill || 'Mechanical Technician',
+      qualification: foundWorker?.qualification || 'Certified Operator',
+      sector: req.user.sector || foundWorker?.sector || 'Sector A — Fabrication',
+      site: foundWorker?.site || 'Site A',
+      shift: req.user.shift || foundWorker?.shift || 'Day',
+      availability: (foundWorker?.availability && foundWorker.availability !== 'Offline') ? foundWorker.availability : 'Available',
+      attendance: foundWorker?.attendance || 'Present',
+      assignedMachineId: foundWorker?.assignedMachineId || null,
+      assignedTaskId: foundWorker?.assignedTaskId || null,
+      isOnline: true,
+      presenceStatus: foundWorker?.availability === 'Unavailable' ? 'Unavailable' : 'Online',
+    };
     const workerRoleKey = normalizeRoleKey(rawWorkerProfile.skill);
     const matchingDispatches = (state.workerDispatches || []).filter(
       (d) =>
@@ -914,6 +972,21 @@ app.get('/api/state', requireAuth, async (req, res) => {
       activeShift,
       totalWorkers: allWorkers.length,
       registeredWorkersCount: fullRoster.filter((p) => p.role === 'worker').length,
+      onlineWorkersCount: fullRoster.filter((p) => p.role === 'worker' && p.isOnline).length,
+      onlineWorkersList: fullRoster
+        .filter((p) => p.role === 'worker' && p.isOnline)
+        .map((p) => ({
+          id: p.employeeId || p.identifier,
+          employeeId: p.employeeId || p.identifier,
+          name: p.fullName,
+          fullName: p.fullName,
+          skill: p.skill,
+          shift: p.shift,
+          assignedMachineId: p.assignedMachineId || null,
+          availability: p.availability || 'Available',
+          presenceStatus: p.presenceStatus || 'Online',
+          isOnline: true,
+        })),
       workersAvailableCount,
       workersWorkingCount,
       offShiftExtraCount,
@@ -1326,14 +1399,58 @@ app.post('/api/workforce/respond', requireAuth, async (req, res) => {
 
 app.post('/api/workforce/attendance', requireAuth, async (req, res) => {
   const state = await store.getFactoryState(req.user.factory_code);
-  const employeeId = req.user.role === 'worker' ? req.user.employee_id : String(req.body.employeeId || '');
-  const worker = (state.workers || []).find((w) => w.employeeId === employeeId);
-  if (!worker) return res.status(404).json({ error: 'Worker not found.' });
+  const employeeId = req.user.role === 'worker' ? req.user.employee_id : String(req.body.employeeId || '').trim();
+  if (!employeeId) return res.status(400).json({ error: 'Employee ID is required.' });
+  if (!Array.isArray(state.workers)) state.workers = [];
+  let worker = state.workers.find((w) => w.employeeId.toLowerCase() === employeeId.toLowerCase());
+  if (!worker) {
+    if (req.user.role === 'worker') {
+      worker = {
+        employeeId: req.user.employee_id,
+        fullName: req.user.full_name,
+        email: req.user.email || null,
+        skill: (req.user.skills && req.user.skills[0]) || 'Mechanical Technician',
+        qualification: 'Certified Operator',
+        experienceYears: 4,
+        sector: req.user.sector || 'Sector A — Fabrication',
+        site: 'Site A',
+        shift: req.user.shift || 'Day',
+        availability: 'Available',
+        attendance: 'Present',
+        assignedMachineId: null,
+        assignedTaskId: null,
+      };
+      state.workers.push(worker);
+    } else {
+      return res.status(404).json({ error: 'Worker not found.' });
+    }
+  }
   if (req.body.attendance) worker.attendance = String(req.body.attendance);
   if (req.body.availability) {
     if (req.body.availability === 'Available') worker.assignedTaskId = null;
     worker.availability = String(req.body.availability);
   }
+  worker.isOnline = true;
+  worker.presenceStatus = worker.availability === 'Unavailable' ? 'Unavailable' : 'Online';
+
+  setUserPresenceInState(
+    state,
+    { id: req.user.id, role: 'worker', employee_id: worker.employeeId, email: worker.email || null, full_name: worker.fullName },
+    { isOnline: true, availability: worker.availability }
+  );
+  await store.updateUserAvailabilityInDb(req.user.factory_code, worker.employeeId, worker.availability);
+
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  state.managerNotifications.unshift({
+    id: `MNF-ATT-${Date.now().toString().slice(-5)}`,
+    type: 'WORKER_PRESENCE_UPDATED',
+    severity: 'Nominal',
+    title: `Worker Presence Updated: ${worker.fullName} (${worker.employeeId}) -> ${worker.availability}`,
+    message: `${worker.fullName} (${worker.skill}) marked status as ${worker.attendance} / ${worker.availability}.`,
+    verified: true,
+    createdAt: new Date().toISOString(),
+  });
+
   await store.saveFactoryState(req.user.factory_code, state);
   res.json({ ok: true, worker });
 });
