@@ -884,7 +884,6 @@
     let selectedMachineForChart = 'M-201';
     let selectedRiskFilter = 'All';
     let rosterRoleFilter = 'all';
-    let selectedPreviewWorkerId = null;
     let aiExplanation = null;
     let csvPreviewData = null;
     let csvRawBuffer = '';
@@ -1311,9 +1310,9 @@
         <!-- Primary Manager Overview Strip: Workers Available, Working, Machines 1..20+, Current + AI Live Demand, Alerts -->
         <div class="telemetry-bar rounded-2xl p-5 grid grid-cols-2 lg:grid-cols-4 gap-5">
           <div>
-            <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">01 // WORKERS ONLINE &amp; AVAILABLE</div>
-            <div class="telemetry-value font-display text-2xl sm:text-3xl font-medium mt-1">${wo.onlineWorkersCount ?? 0} <span class="font-mono text-xs text-emerald-300">ONLINE</span> <span class="font-mono text-xs accent-text">/ ${wo.totalWorkers} ROSTER</span></div>
-            <div class="telemetry-caption text-xs"><strong>${wo.workersAvailableCount}</strong> Available • <strong>${wo.workersWorkingCount}</strong> Working • <strong>${wo.offShiftExtraCount}</strong> Reserve</div>
+            <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">01 // WORKERS AVAILABLE &amp; WORKING</div>
+            <div class="telemetry-value font-display text-2xl sm:text-3xl font-medium mt-1">${wo.workersAvailableCount} <span class="font-mono text-xs accent-text">AVAIL / ${wo.totalWorkers} TOTAL</span></div>
+            <div class="telemetry-caption text-xs"><strong>${wo.workersWorkingCount}</strong> Working Now • <strong>${wo.offShiftExtraCount}</strong> Off-Shift Reserve</div>
           </div>
           <div class="lg:border-l lg:border-white/10 lg:pl-5">
             <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">02 // MACHINES (#1 – #${appState.machines.length})</div>
@@ -1333,18 +1332,6 @@
         </div>
 
         <!-- Clear Machine-by-Machine Worker Assignment Matrix (#1 to #${appState.machines.length}) right on Manager Overview -->
-        <div id="live-worker-presence-strip" class="glass-panel rounded-lg p-3 border border-cyan-500/20 flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full ${(wo.onlineWorkersList || []).length ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}"></span>
-            <span class="font-mono text-[11px] uppercase tracking-wider text-cyan-300 font-bold">Live Worker Presence (${(wo.onlineWorkersList || []).length} Online)</span>
-          </div>
-          <div class="flex flex-wrap gap-1.5">
-            ${(wo.onlineWorkersList || []).length
-              ? (wo.onlineWorkersList || []).map(w => `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono text-emerald-200"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>${escHtml(w.name)} (${escHtml(w.id)}) &middot; ${escHtml(w.skill || 'Operator')}</span>`).join('')
-              : `<span class="text-[11px] font-mono text-slate-400">No worker sessions currently signed in</span>`
-            }
-          </div>
-        </div>
         ${renderWorkerMismatchBanner('ov')}
         <div class="glass-panel rounded-2xl p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
@@ -2044,99 +2031,22 @@
         </div>`;
     }
 
-    // 7. WORKER & TECHNICIAN DASHBOARD (Strictly Bound to Logged-In User Session & Live Presence)
+    // 7. WORKER & TECHNICIAN DASHBOARD (AI Query Engine #21+ + Report Machine Problem + Change & Off-Shift Notifications + Tasks)
     function renderWorkerDashboard() {
-      const isWorkerSession = appState?.user?.role === 'worker';
-      const machines = [...((appState?.workerView?.machines || appState?.machines || []))].sort((a, b) => (a.machineNumber || 999) - (b.machineNumber || 999));
-
-      let wv = appState.workerView;
-      let previewCandidates = [];
-      if (!wv) {
-        // Manager / Supervisor previewing Worker Portal: pick currently Online worker first (never hardcoding EMP-101)
-        const rosterWorkers = (appState.registeredWorkers && appState.registeredWorkers.length)
-          ? appState.registeredWorkers
-          : getMergedTeamRoster().filter((x) => x.role === 'worker');
-        previewCandidates = rosterWorkers;
-        const selected = (selectedPreviewWorkerId && rosterWorkers.find((x) => String(x.employeeId || '').toLowerCase() === String(selectedPreviewWorkerId).toLowerCase()))
-          || rosterWorkers.find((x) => x.isOnline)
-          || rosterWorkers[0]
-          || {
-            employeeId: appState.user.employeeId || 'NO-WORKER',
-            fullName: appState.user.fullName || 'No Registered Workers',
-            skill: (appState.user.skills && appState.user.skills[0]) || 'Operations',
-            site: 'Site A',
-            zone: appState.user.sector || 'Plant Floor',
-            shift: appState.user.shift || 'Day',
-            availability: 'Offline',
-            isOnline: false,
-            presenceStatus: 'Offline',
-            assignedMachineId: null,
-          };
-        if (selected.employeeId && !selectedPreviewWorkerId) selectedPreviewWorkerId = selected.employeeId;
-        const swRec = (appState.workers || []).find((w) => w.employeeId?.toLowerCase() === String(selected.employeeId || '').toLowerCase());
-        const empIdKey = String(selected.employeeId || '').toLowerCase();
-        const roleKey = String(selected.skill || swRec?.skill || '').toLowerCase();
-        const dispatchesForPreview = (appState.workerDispatches || []).filter(
-          (d) =>
-            String(d.assignedWorkerId || '').toLowerCase() === empIdKey ||
-            (d.broadcastToRole && d.status === 'Pending' && String(d.requiredSpecialty || '').toLowerCase() === roleKey)
-        );
-        const matchedIds = new Set(dispatchesForPreview.map((d) => String(d.machineId || '').toLowerCase()));
-        const matchedForPreview = machines.filter((m) =>
-          (m.assignedMembers || []).some((id) => String(id).toLowerCase() === empIdKey) ||
-          matchedIds.has(String(m.id || '').toLowerCase())
-        );
-        wv = {
-          profile: {
-            employeeId: selected.employeeId,
-            fullName: selected.fullName,
-            skill: selected.skill || swRec?.skill || 'Specialist',
-            site: swRec?.site || 'Site A',
-            sector: selected.zone || swRec?.sector || 'Plant Floor',
-            shift: selected.shift || swRec?.shift || 'Day',
-            attendance: swRec?.attendance || (selected.isOnline ? 'Present' : 'Offline'),
-            availability: selected.availability || swRec?.availability || (selected.isOnline ? 'Available' : 'Offline'),
-            isOnline: Boolean(selected.isOnline),
-            presenceStatus: selected.presenceStatus || (selected.isOnline ? 'Online' : 'Offline'),
-            assignedMachineId: selected.assignedMachineId || matchedForPreview[0]?.id || 'Unassigned',
-          },
-          activeShift: appState.activeShift || 'Day',
-          nextMachineNumber: Math.max(20, ...machines.map((m, idx) => Number(m.machineNumber || idx + 1))) + 1,
-          machines,
-          matchedMachines: matchedForPreview,
-          dispatches: dispatchesForPreview,
-          reportedIncidents: (appState.machineIncidents || []).filter((i) => i.reportedBy === selected.employeeId),
-          technicianQueries: appState.technicianQueries || [],
-          schedule: [],
-          assignedTasks: (appState.actions || []).filter((a) => a.owner === selected.employeeId || a.owner === selected.fullName),
-          notifications: (appState.notifications || []).filter(
-            (n) => (n.targetEmployeeIds || []).some((id) => String(id).toLowerCase() === empIdKey)
-          ),
-          activeRequests: appState.workforceRequests || [],
-        };
-      }
-
-      const p = wv.profile || {
-        employeeId: appState.user.employeeId,
-        fullName: appState.user.fullName,
-        skill: (appState.user.skills && appState.user.skills[0]) || 'Technician',
-        site: 'Site A',
-        sector: appState.user.sector || 'Plant Floor',
-        shift: appState.user.shift || 'Day',
-        attendance: 'Present',
-        availability: 'Available',
-        isOnline: true,
-        presenceStatus: 'Online',
-        assignedMachineId: 'Standby (Skill Pool)',
+      const wv = appState.workerView || {
+        profile: appState.workers[0] || { employeeId: appState.user.employeeId || 'EMP-101', fullName: appState.user.fullName, skill: 'Fabricator', site: 'Site A', sector: 'Sector A — Fabrication', shift: 'Day', attendance: 'Present', availability: 'Available', assignedMachineId: 'M-201' },
+        activeShift: appState.activeShift || 'Day',
+        nextMachineNumber: Math.max(20, ...(appState.machines || []).map((m, idx) => Number(m.machineNumber || idx + 1))) + 1,
+        machines: appState.machines || [],
+        reportedIncidents: appState.machineIncidents || [],
+        technicianQueries: appState.technicianQueries || [],
+        schedule: [],
+        assignedTasks: appState.actions || [],
+        notifications: appState.notifications || [],
+        activeRequests: appState.workforceRequests || [],
       };
-      const targetEmpId = isWorkerSession ? (appState.user.employeeId || p.employeeId) : p.employeeId;
-      const isOnline = isWorkerSession ? true : Boolean(p.isOnline);
-      const presenceLabel = p.presenceStatus || (isOnline ? (p.availability === 'Unavailable' ? 'Unavailable' : 'Online') : 'Offline');
-      const presenceCls = !isOnline
-        ? 'bg-slate-800/80 border-slate-600 text-slate-300'
-        : (p.availability === 'Unavailable' || presenceLabel === 'Unavailable')
-          ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-          : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200';
+      const p = wv.profile;
+      const machines = [...(wv.machines || [])].sort((a, b) => (a.machineNumber || 999) - (b.machineNumber || 999));
       const matchedMachines = [...(Array.isArray(wv.matchedMachines) ? wv.matchedMachines : machines.filter((m) => (m.assignedMembers || []).some((id) => String(id).toLowerCase() === String(p.employeeId || '').toLowerCase())))].sort((a, b) => (a.machineNumber || 999) - (b.machineNumber || 999));
       const nextNum = wv.nextMachineNumber || (machines.length + 1);
       const tQueries = wv.technicianQueries || [];
@@ -2147,22 +2057,15 @@
         <div class="space-y-5">
           <div class="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">${isWorkerSession ? 'TECHNICIAN &amp; WORKER OPERATIONS PORTAL' : 'WORKER PORTAL (SUPERVISOR / MANAGER MONITOR)'}</span>
-                <span id="worker-live-presence-pill" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border font-mono text-[10px] font-semibold ${presenceCls}">
-                  <span class="w-1.5 h-1.5 rounded-full ${!isOnline ? 'bg-slate-400' : p.availability === 'Unavailable' ? 'bg-amber-300' : 'bg-emerald-300'}"></span>
-                  ${esc(presenceLabel)}${p.availability && p.availability !== presenceLabel ? ` • ${esc(p.availability)}` : ''}
-                </span>
-              </div>
-              <h1 id="worker-portal-identity" class="font-display text-2xl font-medium text-white mt-0.5">${esc(p.fullName)} (${esc(p.employeeId)})</h1>
+              <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">TECHNICIAN &amp; WORKER OPERATIONS PORTAL</div>
+              <h1 class="font-display text-2xl font-medium text-white mt-0.5">${esc(p.fullName)} (${esc(p.employeeId)})</h1>
               <div class="text-xs text-[#CBD5E1] mt-1">Assigned Machine: <strong class="accent-text font-mono">${esc(p.assignedMachineId || 'Standby (Skill Pool)')}</strong> <span class="px-1.5 py-0.5 rounded-full border font-mono text-[9px] ${badgeClass(assignedMachineStatus)}">${esc(assignedMachineStatus)}</span> • Site: <strong class="text-white">${esc(p.site)}</strong> • Sector: <strong class="text-white">${esc(p.sector)}</strong> • Skill: <strong class="text-white">${esc(p.skill)}</strong> • Shift: <strong class="${p.shift === (wv.activeShift || 'Day') ? 'text-emerald-300' : 'text-amber-300'}">${esc(p.shift)}</strong></div>
               ${myAlertMachines.length ? `<div class="mt-2 font-mono text-[11px] text-amber-300">SKILL-MATCHED MACHINE ALERTS (${esc(p.skill)}): ${myAlertMachines.map((m) => `#${m.machineNumber} (${esc(m.id)}: ${esc(m.operationalStatus)})`).join(' • ')}</div>` : ''}
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              ${!isWorkerSession && previewCandidates.length ? `<select id="preview-worker-select" onchange="selectedPreviewWorkerId=this.value; renderActiveModule();" class="fg-input rounded-xl px-2.5 py-1.5 font-mono text-[10px] text-white" aria-label="Select Worker to Inspect">${previewCandidates.map((cw) => `<option value="${esc(cw.employeeId)}" ${String(cw.employeeId).toLowerCase() === String(p.employeeId).toLowerCase() ? 'selected' : ''}>${esc(cw.fullName)} (${esc(cw.employeeId)}) — ${cw.isOnline ? 'ONLINE' : 'Offline'}</option>`).join('')}</select>` : ''}
               <span id="worker-notif-badge" class="px-3 py-1.5 rounded-xl ${(wv.notifications || []).length ? 'bg-amber-500/20 border border-amber-400/50 text-amber-200' : 'glass-panel text-[#CBD5E1]'} text-xs font-mono font-semibold">Alerts: ${(wv.notifications || []).length}</span>
-              <button id="btn-worker-checkin" onclick="updateAttendance('${esc(targetEmpId)}', 'Present', 'Available')" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-semibold text-emerald-200">Check In / Available</button>
-              <button id="btn-worker-unavailable" onclick="updateAttendance('${esc(targetEmpId)}', 'Present', 'Unavailable')" class="px-3 py-1.5 rounded-xl glass-panel text-xs font-semibold text-[#CBD5E1]">Mark Unavailable</button>
+              <button onclick="updateAttendance('${esc(p.employeeId)}', 'Present', 'Available')" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-semibold text-emerald-200">Check In / Available</button>
+              <button onclick="updateAttendance('${esc(p.employeeId)}', 'Present', 'Unavailable')" class="px-3 py-1.5 rounded-xl glass-panel text-xs font-semibold text-[#CBD5E1]">Mark Unavailable</button>
             </div>
           </div>
 
@@ -2488,14 +2391,7 @@
                 <table class="w-full text-left">
                   <thead class="font-mono text-[10px] uppercase text-[#CBD5E1] border-b border-white/10"><tr><th class="py-2 pr-2">ID</th><th class="py-2 pr-2">Name</th><th class="py-2 pr-2">Skill</th><th class="py-2 pr-2">Machine</th><th class="py-2">Portal Status</th></tr></thead>
                   <tbody class="divide-y divide-white/5">
-                    ${regWorkers.map((w) => {
-                      const online = Boolean(w.isOnline);
-                      const pStatus = w.presenceStatus || (online ? (w.availability === 'Unavailable' ? 'Unavailable' : 'Online') : 'Offline');
-                      const pCls = online
-                        ? (pStatus === 'Unavailable' ? 'bg-amber-500/20 border-amber-400/45 text-amber-200' : 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200')
-                        : 'bg-slate-800/80 border-slate-600 text-slate-300';
-                      return `<tr><td class="py-2 pr-2 font-mono accent-text">${esc(w.employeeId || w.identifier)}</td><td class="py-2 pr-2 text-white font-medium">${esc(w.fullName)}</td><td class="py-2 pr-2">${esc(w.skill)}</td><td class="py-2 pr-2 font-mono text-emerald-300">${esc(w.assignedMachineId || 'Auto-Assign on Login')}</td><td class="py-2"><span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border font-mono text-[10px] ${pCls}"><span class="w-1.5 h-1.5 rounded-full ${online ? (pStatus === 'Unavailable' ? 'bg-amber-300' : 'bg-emerald-300') : 'bg-slate-400'}"></span>${esc(pStatus)}</span></td></tr>`;
-                    }).join('') || '<tr><td colspan="5" class="py-4 text-center text-[#CBD5E1]">No registered database workers found.</td></tr>'}
+                    ${regWorkers.map((w) => `<tr><td class="py-2 pr-2 font-mono accent-text">${esc(w.employeeId || w.identifier)}</td><td class="py-2 pr-2 text-white font-medium">${esc(w.fullName)}</td><td class="py-2 pr-2">${esc(w.skill)}</td><td class="py-2 pr-2 font-mono text-emerald-300">${esc(w.assignedMachineId || 'Auto-Assign on Login')}</td><td class="py-2"><span class="px-2 py-0.5 rounded-full border font-mono text-[10px] ${w.hasLoggedIn ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' : 'bg-amber-500/15 border-amber-400/40 text-amber-200'}">${esc(w.portalStatus || (w.hasLoggedIn ? 'Active / Logged In' : 'Pending Portal Login'))}</span></td></tr>`).join('') || '<tr><td colspan="5" class="py-4 text-center text-[#CBD5E1]">No registered database workers found.</td></tr>'}
                   </tbody>
                 </table>
               </div>
@@ -2516,14 +2412,10 @@
       const normalizeItem = (p, fromServer) => {
         const isCsvPending = String(p.source || '').startsWith('Uploaded (') && !p.hasLoggedIn && !p.lastLoginAt;
         const active = fromServer ? Boolean(p.hasLoggedIn) : !isCsvPending;
-        const online = fromServer ? Boolean(p.isOnline) : false;
-        const pStatus = p.presenceStatus || (online ? (p.availability === 'Unavailable' ? 'Unavailable' : 'Online') : 'Offline');
         return {
           ...p,
           hasLoggedIn: active,
           portalStatus: p.portalStatus || (active ? 'Active / Logged In' : 'Pending Portal Login'),
-          isOnline: online,
-          presenceStatus: pStatus,
         };
       };
       serverList.forEach((p) => {
@@ -2535,7 +2427,6 @@
         if (!map.has(idKey)) map.set(idKey, normalizeItem(p, false));
       });
       return [...map.values()].sort((a, b) => {
-        if (Boolean(a.isOnline) !== Boolean(b.isOnline)) return a.isOnline ? -1 : 1;
         if (Boolean(a.isNew) !== Boolean(b.isNew)) return a.isNew ? -1 : 1;
         return (Date.parse(b.joinedAt) || 0) - (Date.parse(a.joinedAt) || 0);
       });
@@ -2545,7 +2436,6 @@
       const all = getMergedTeamRoster();
       const workersCount = all.filter((p) => p.role === 'worker').length;
       const supervisorsCount = all.filter((p) => p.role === 'supervisor').length;
-      const onlineCount = all.filter((p) => Boolean(p.isOnline)).length;
       const newCount = all.filter((p) => p.isNew).length;
       const filtered = all.filter((p) => {
         if (rosterRoleFilter === 'workers') return p.role === 'worker';
@@ -2568,9 +2458,8 @@
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">PERSONNEL &amp; NEW JOINERS DIRECTORY</span>
                 ${renderWorkerStatusBadge()}
-                <span class="px-2.5 py-0.5 rounded-full border font-mono text-[10px] font-semibold ${onlineCount ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-slate-800/80 border-slate-600 text-slate-300'}">${onlineCount} Online Now</span>
               </div>
-              <h1 class="font-display text-xl font-medium text-white">Team Roster (${all.length} Registered Personnel • ${onlineCount} Online • ${newCount} New)</h1>
+              <h1 class="font-display text-xl font-medium text-white">Team Roster (${all.length} Registered Database &amp; Uploaded Personnel • ${newCount} New)</h1>
             </div>
             <div class="flex flex-wrap gap-1.5" role="group" aria-label="Roster Role Filter">
               ${filters.map((f) => `<button id="roster-filter-${f.key}" onclick="rosterRoleFilter='${f.key}'; renderActiveModule();" class="px-3 py-1.5 rounded-xl font-mono text-[11px] border ${rosterRoleFilter === f.key ? 'accent-border accent-soft-bg text-white font-semibold' : 'border-white/10 text-[#CBD5E1] hover:text-white'}">${esc(f.label)}</button>`).join('')}
@@ -2586,21 +2475,15 @@
                   <th class="py-2 pr-3">Email / ID</th>
                   <th class="py-2 pr-3">Machine / Zone</th>
                   <th class="py-2 pr-3">Shift &amp; Skill</th>
-                  <th class="py-2 pr-3">Live Presence</th>
+                  <th class="py-2 pr-3">Portal Login Status</th>
                   <th class="py-2">Joined Timestamp</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-white/5">
                 ${filtered.map((p) => {
                   const joinedStr = p.joinedAt ? new Date(p.joinedAt).toLocaleString() : 'Seeded';
-                  const online = Boolean(p.isOnline);
-                  const presenceLbl = p.presenceStatus || (online ? (p.availability === 'Unavailable' ? 'Unavailable' : 'Online') : 'Offline');
-                  const isPendingCsv = p.portalStatus === 'Pending Portal Login';
-                  const presenceBadgeCls = online
-                    ? (presenceLbl === 'Unavailable' ? 'bg-amber-500/20 border-amber-400/50 text-amber-200' : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200')
-                    : isPendingCsv
-                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
-                      : 'bg-slate-800/80 border-slate-600 text-slate-300';
+                  const loggedIn = Boolean(p.hasLoggedIn);
+                  const statusLbl = p.portalStatus || (loggedIn ? 'Active / Logged In' : 'Pending Portal Login');
                   return `
                     <tr class="${p.isNew ? 'bg-emerald-500/[0.06]' : ''}">
                       <td class="py-2.5 pr-3">
@@ -2616,10 +2499,7 @@
                       <td class="py-2.5 pr-3 text-[#CBD5E1]">${p.assignedMachineId ? `<span class="font-mono text-emerald-300 font-semibold">${esc(p.assignedMachineId)}</span> • ` : ''}${esc(p.zone || 'Plant Floor')}</td>
                       <td class="py-2.5 pr-3 font-mono text-[#CBD5E1]">${esc(p.shift || 'Day')} • ${esc(p.skill || 'Operations')}</td>
                       <td class="py-2.5 pr-3">
-                        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border font-mono text-[10px] font-semibold ${presenceBadgeCls}">
-                          <span class="w-1.5 h-1.5 rounded-full ${online ? (presenceLbl === 'Unavailable' ? 'bg-amber-300' : 'bg-emerald-300') : 'bg-slate-400'}"></span>
-                          ${esc(isPendingCsv && !online ? 'Offline (Pending First Login)' : presenceLbl)}
-                        </span>
+                        <span class="px-2 py-0.5 rounded-full border font-mono text-[10px] ${loggedIn ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' : 'bg-amber-500/15 border-amber-400/40 text-amber-200'}">${esc(statusLbl)}</span>
                       </td>
                       <td class="py-2.5 font-mono text-[11px] text-[#CBD5E1]">${esc(joinedStr)}</td>
                     </tr>`;
@@ -3191,15 +3071,7 @@
     async function approveRecoveryAction(orderId, title, ownerRole) { try { await api('/api/recovery/approve', { method: 'POST', body: JSON.stringify({ orderId, title, ownerRole }) }); await refreshState(); showToast('Recovery action approved.'); } catch (e) { showToast(e.message, true); } }
     async function submitWorkforceRequest(e) { e.preventDefault(); try { const d = await api('/api/workforce/requests', { method: 'POST', body: JSON.stringify({ sector: document.getElementById('wr-sector').value, skill: document.getElementById('wr-skill').value, count: Number(document.getElementById('wr-count').value), shift: document.getElementById('wr-shift').value, reason: document.getElementById('wr-reason').value }) }); await refreshState(); showToast(`Notified ${d.eligibleWorkers.length} eligible worker(s).`); } catch (e) { showToast(e.message, true); } }
     async function respondWorkforce(requestId, employeeId, decision) { try { await api('/api/workforce/respond', { method: 'POST', body: JSON.stringify({ requestId, employeeId, decision }) }); await refreshState(); showToast(`Response: ${decision}`); } catch (e) { showToast(e.message, true); } }
-    async function updateAttendance(employeeId, attendance, availability) {
-      try {
-        const targetId = appState?.user?.role === 'worker' ? appState.user.employeeId : employeeId;
-        await api('/api/workforce/attendance', { method: 'POST', body: JSON.stringify({ employeeId: targetId, attendance, availability }) });
-        await refreshState();
-        notifyRealtimeTabs();
-        showToast(`Presence updated (${targetId}): ${availability}`);
-      } catch (e) { showToast(e.message, true); }
-    }
+    async function updateAttendance(employeeId, attendance, availability) { try { await api('/api/workforce/attendance', { method: 'POST', body: JSON.stringify({ employeeId, attendance, availability }) }); await refreshState(); showToast(`Updated: ${availability}`); } catch (e) { showToast(e.message, true); } }
     async function createManualAction(e) { e.preventDefault(); try { await api('/api/actions', { method: 'POST', body: JSON.stringify({ description: document.getElementById('act-desc').value, orderId: document.getElementById('act-order').value }) }); await refreshState(); showToast('Action created.'); } catch (e) { showToast(e.message, true); } }
     async function saveActionUpdate(id) { try { await api(`/api/actions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ status: document.getElementById(`act-status-${id}`).value, note: document.getElementById(`act-note-${id}`).value }) }); await refreshState(); showToast('Action updated.'); } catch (e) { showToast(e.message, true); } }
     async function createEscalation(e) { e.preventDefault(); try { await api('/api/escalations', { method: 'POST', body: JSON.stringify({ description: document.getElementById('esc-desc').value, reason: document.getElementById('esc-reason').value, orderId: document.getElementById('esc-order').value }) }); await refreshState(); showToast('Escalation created.'); } catch (e) { showToast(e.message, true); } }

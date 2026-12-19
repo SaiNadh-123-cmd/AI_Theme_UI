@@ -931,11 +931,10 @@ class StorageManager {
       return m ? m.id : null;
     };
 
-    const activeUserIds = new Set();
     let registeredUsers = [];
     if (this.mode === 'postgres') {
       const res = await this.pool.query(
-        `SELECT u.id, u.role, u.factory_code, u.employee_id, u.email, u.full_name, u.sector, u.skills, u.shift, u.availability, u.created_at, u.last_login_at,
+        `SELECT u.id, u.role, u.factory_code, u.employee_id, u.email, u.full_name, u.sector, u.skills, u.shift, u.created_at, u.last_login_at,
                 EXISTS (SELECT 1 FROM user_sessions s WHERE s.user_id = u.id AND s.expires_at > NOW()) AS has_active_session
          FROM users u
          WHERE LOWER(TRIM(u.factory_code)) = LOWER(TRIM($1))
@@ -944,14 +943,13 @@ class StorageManager {
         [factoryCode]
       );
       registeredUsers = res.rows;
-      for (const r of registeredUsers) {
-        if (r.has_active_session) activeUserIds.add(r.id);
-      }
     } else {
       const normFc = String(factoryCode || '').trim().toLowerCase();
-      for (const s of this.memDb.sessions || []) {
-        if ((Date.parse(s.expires_at) || 0) > nowMs) activeUserIds.add(s.user_id);
-      }
+      const activeUserIds = new Set(
+        (this.memDb.sessions || [])
+          .filter((s) => (Date.parse(s.expires_at) || 0) > nowMs)
+          .map((s) => s.user_id)
+      );
       registeredUsers = (this.memDb.users || [])
         .filter(
           (u) =>
@@ -961,7 +959,6 @@ class StorageManager {
         .map((u) => ({ ...u, has_active_session: activeUserIds.has(u.id) }));
     }
 
-    const presenceMap = state.presenceByUser && typeof state.presenceByUser === 'object' ? state.presenceByUser : {};
     const uploadedCsvOnlyKeys = new Set();
     for (const r of state.teamRoster || []) {
       if (String(r.source || '').startsWith('Uploaded (')) {
@@ -978,17 +975,7 @@ class StorageManager {
       const key = String(u.employee_id || u.email || `usr-${u.id}`).trim().toLowerCase();
       const hasSessionOrLogin = Boolean(lastLoginAt || u.has_active_session);
       const isCsvPending = !hasSessionOrLogin && uploadedCsvOnlyKeys.has(key);
-      const isAccountActive = hasSessionOrLogin || !isCsvPending;
-
-      // Strict real-time presence: ONLY true when an active authenticated session or explicit online presence exists
-      const pRec = presenceMap[key] || presenceMap[String(identifier).trim().toLowerCase()] || null;
-      const isOnline = pRec ? Boolean(pRec.isOnline) : Boolean(u.has_active_session);
-      const sw = u.employee_id ? workerByEmp.get(String(u.employee_id).toLowerCase()) : null;
-      const availability = pRec?.availability || sw?.availability || u.availability || (isOnline ? 'Available' : 'Offline');
-      const presenceStatus = isOnline
-        ? (availability === 'Unavailable' ? 'Unavailable' : 'Online')
-        : 'Offline';
-
+      const isOnlineActive = hasSessionOrLogin || !isCsvPending;
       merged.set(key, {
         id: u.id,
         fullName: u.full_name,
@@ -1001,12 +988,9 @@ class StorageManager {
         skill: (Array.isArray(u.skills) && u.skills[0]) || (String(u.role).toLowerCase() === 'supervisor' ? 'Sector Supervisor' : 'Fabricator'),
         shift: u.shift || 'Day',
         joinedAt,
-        lastLoginAt: lastLoginAt || (isAccountActive ? joinedAt : null),
-        hasLoggedIn: isAccountActive,
-        portalStatus: isAccountActive ? 'Active / Logged In' : 'Pending Portal Login',
-        isOnline,
-        availability,
-        presenceStatus,
+        lastLoginAt: lastLoginAt || (isOnlineActive ? joinedAt : null),
+        hasLoggedIn: isOnlineActive,
+        portalStatus: isOnlineActive ? 'Active / Logged In' : 'Pending Portal Login',
         isRegisteredDb: true,
         assignedMachineId: findMachineForEmp(u.employee_id),
         isNew: ageMs <= oneDayMs,
@@ -1019,20 +1003,11 @@ class StorageManager {
       if (!merged.has(key)) {
         const ageMs = nowMs - (Date.parse(r.joinedAt) || nowMs);
         const isCsvPending = String(r.source || '').startsWith('Uploaded (') && !r.hasLoggedIn && !r.lastLoginAt;
-        const isAccountActive = !isCsvPending;
-        const pRec = presenceMap[key] || null;
-        const isOnline = pRec ? Boolean(pRec.isOnline) : false;
-        const availability = pRec?.availability || r.availability || (isOnline ? 'Available' : 'Offline');
-        const presenceStatus = isOnline
-          ? (availability === 'Unavailable' ? 'Unavailable' : 'Online')
-          : 'Offline';
+        const isOnlineActive = !isCsvPending;
         merged.set(key, {
           ...r,
-          hasLoggedIn: isAccountActive,
-          portalStatus: isAccountActive ? 'Active / Logged In' : 'Pending Portal Login',
-          isOnline,
-          availability,
-          presenceStatus,
+          hasLoggedIn: isOnlineActive,
+          portalStatus: isOnlineActive ? 'Active / Logged In' : 'Pending Portal Login',
           isRegisteredDb: true,
           assignedMachineId: findMachineForEmp(r.employeeId),
           isNew: Boolean(r.isNew) || ageMs <= oneDayMs,
@@ -1041,7 +1016,6 @@ class StorageManager {
     }
 
     return [...merged.values()].sort((a, b) => {
-      if (Boolean(a.isOnline) !== Boolean(b.isOnline)) return a.isOnline ? -1 : 1;
       if (a.hasLoggedIn !== b.hasLoggedIn) return a.hasLoggedIn ? -1 : 1;
       if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
       return (Date.parse(b.joinedAt) || 0) - (Date.parse(a.joinedAt) || 0);
@@ -1149,47 +1123,11 @@ class StorageManager {
         uploadedBy: null,
       };
     }
-    if (!state.presenceByUser || typeof state.presenceByUser !== 'object') state.presenceByUser = {};
     if (!state.liveDemandRate) {
       state.liveDemandRate = state.tataLiveDemand || createInitialFactoryState(factoryCode).liveDemandRate;
       delete state.tataLiveDemand;
     }
     return state;
-  }
-
-  async hasActiveSessionForUser(userId) {
-    if (!userId) return false;
-    if (this.mode === 'postgres') {
-      const res = await this.pool.query(
-        'SELECT 1 FROM user_sessions WHERE user_id = $1 AND expires_at > NOW() LIMIT 1',
-        [userId]
-      );
-      return res.rowCount > 0;
-    }
-    const nowMs = Date.now();
-    return (this.memDb.sessions || []).some(
-      (s) => s.user_id === userId && (Date.parse(s.expires_at) || 0) > nowMs
-    );
-  }
-
-  async updateUserAvailabilityInDb(factoryCode, employeeId, availability) {
-    if (!employeeId) return;
-    if (this.mode === 'postgres') {
-      await this.pool.query(
-        `UPDATE users SET availability = $1 WHERE LOWER(TRIM(factory_code)) = LOWER(TRIM($2)) AND LOWER(employee_id) = LOWER($3)`,
-        [availability, factoryCode, employeeId]
-      );
-      return;
-    }
-    const u = (this.memDb.users || []).find(
-      (x) =>
-        String(x.factory_code || '').trim().toLowerCase() === String(factoryCode || '').trim().toLowerCase() &&
-        String(x.employee_id || '').toLowerCase() === String(employeeId).toLowerCase()
-    );
-    if (u) {
-      u.availability = availability;
-      this._saveFileDb();
-    }
   }
 
   async saveFactoryState(factoryCode, stateJson) {
