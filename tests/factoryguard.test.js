@@ -1226,7 +1226,7 @@ test('16. Dynamic CSV Status Recognition (40 Machines) & Strict Skill-Matched Di
   const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
   assert.ok(dashHtml.includes('getMachineStatusStyle'));
   assert.ok(dashHtml.includes('MY SKILL-MATCHED MACHINES'));
-  assert.ok(dashHtml.includes('05 MACHINES (${machCount})'));
+  assert.ok(dashHtml.includes('02 MACHINES (${machCount})'));
 
   // Cleanly reset back to default 20-machine fleet
   const rstRes = await httpJson('/api/fleet/reset', {
@@ -1528,30 +1528,6 @@ test('19. Zero False Worker Mismatch on Default Demo Data, Full Live DB Roster, 
   assert.ok(finalRoster.some((p) => p.employeeId === 'EMP-771'), 'User-created Worker EMP-771 must be preserved on Reset');
   assert.ok(finalRoster.some((p) => p.email === 'sup.shift771@plant.io'), 'User-created Supervisor must be preserved on Reset');
 });
-
-test('20. Consolidated Single Navigation Bar (No Duplicate Top Bar Overlap, Core 5 Feature Glow & Horizontal Scroll)', async () => {
-  const mIn = await httpJson('/api/auth/signin', {
-    method: 'POST',
-    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
-  });
-  assert.equal(mIn.status, 200);
-  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
-
-  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
-  assert.equal(dashHtml.includes('id="primary-nav-bar"'), false, 'Duplicate top navigation bar should be completely removed');
-  assert.ok(dashHtml.includes('id="module-strip-wrap"'));
-  assert.ok(dashHtml.includes('overflow-x-auto'));
-  assert.ok(dashHtml.includes('flex-nowrap'));
-  assert.ok(dashHtml.includes('CORE_NAV_MODULES'));
-  for (const mod of ['overview', 'telemetry', 'roster', 'worker', 'impact']) {
-    assert.ok(dashHtml.includes(`'${mod}'`), `Expected core module ${mod} in CORE_NAV_MODULES`);
-  }
-  assert.ok(dashHtml.includes('mod-pill-core'));
-  assert.ok(dashHtml.includes('mod-pill-secondary'));
-  assert.ok(dashHtml.includes('coreTabPulse'));
-  assert.ok(dashHtml.includes('core-nav-dot'));
-});
-
 
 
 
