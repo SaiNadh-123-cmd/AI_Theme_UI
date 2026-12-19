@@ -592,6 +592,34 @@ app.post('/api/auth/signin', async (req, res) => {
       });
     }
     await store.saveFactoryState(user.factory_code, st);
+  } else if (user.role === 'supervisor') {
+    const st = await store.getFactoryState(user.factory_code);
+    if (!Array.isArray(st.teamRoster)) st.teamRoster = [];
+    const supIdent = (user.email || user.employee_id || `SUP-${user.id}`).toLowerCase();
+    const rIdx = st.teamRoster.findIndex(
+      (r) => String(r.identifier || r.email || r.employeeId || '').toLowerCase() === supIdent
+    );
+    const supObj = {
+      id: user.id,
+      fullName: user.full_name,
+      role: 'supervisor',
+      identifier: user.email || user.employee_id || `SUP-${user.id}`,
+      employeeId: user.employee_id || null,
+      email: user.email || null,
+      factoryCode: user.factory_code,
+      zone: user.sector || 'Sector A — Fabrication',
+      skill: (Array.isArray(user.skills) && user.skills[0]) || 'Sector Supervisor',
+      shift: user.shift || 'Day',
+      joinedAt: user.created_at || loginTime,
+      lastLoginAt: loginTime,
+      hasLoggedIn: true,
+      portalStatus: 'Active / Logged In',
+      isNew: Boolean(user.created_at && Date.now() - Date.parse(user.created_at) <= 86400000),
+      source: 'Registered Database User',
+    };
+    if (rIdx >= 0) st.teamRoster[rIdx] = { ...st.teamRoster[rIdx], ...supObj };
+    else st.teamRoster.unshift(supObj);
+    await store.saveFactoryState(user.factory_code, st);
   }
 
   const token = await store.createSession(user.id);

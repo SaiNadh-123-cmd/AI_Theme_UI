@@ -750,6 +750,34 @@
           showAlert('error', data.error || 'Sign in failed.');
           return;
         }
+        if (data.user && (data.user.role === 'worker' || data.user.role === 'supervisor')) {
+          try {
+            const fc = data.user.factoryCode || payload.factoryCode || '988573';
+            const key = `fg_registered_roster_${fc}`;
+            const existing = JSON.parse(localStorage.getItem(key) || '[]');
+            const nowIso = new Date().toISOString();
+            const entry = {
+              id: data.user.id,
+              fullName: data.user.fullName,
+              role: data.user.role,
+              identifier: data.user.email || data.user.employeeId,
+              employeeId: data.user.employeeId || null,
+              email: data.user.email || null,
+              factoryCode: fc,
+              zone: data.user.sector || 'Sector A — Fabrication',
+              skill: (data.user.skills && data.user.skills[0]) || (data.user.role === 'supervisor' ? 'Sector Supervisor' : 'Fabricator'),
+              shift: data.user.shift || 'Day',
+              joinedAt: nowIso,
+              lastLoginAt: nowIso,
+              hasLoggedIn: true,
+              portalStatus: 'Active / Logged In',
+              isNew: true,
+              source: 'Registered Account',
+            };
+            const deduped = [entry, ...existing.filter((x) => String(x.identifier || '').toLowerCase() !== String(entry.identifier || '').toLowerCase())];
+            localStorage.setItem(key, JSON.stringify(deduped.slice(0, 100)));
+          } catch (_) {}
+        }
         showAlert('success', `Authenticated as ${data.user.fullName} (${data.user.role}). Launching FactoryGuard AI...`);
         setTimeout(() => { window.location.href = '/'; }, 450);
       } catch (_) {
@@ -809,6 +837,9 @@
               skill: (data.user.skills && data.user.skills[0]) || (data.user.role === 'supervisor' ? 'Sector Supervisor' : 'Fabricator'),
               shift: data.user.shift || 'Day',
               joinedAt: new Date().toISOString(),
+              lastLoginAt: new Date().toISOString(),
+              hasLoggedIn: true,
+              portalStatus: 'Active / Logged In',
               isNew: true,
               source: 'Registered Account',
             };

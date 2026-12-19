@@ -1431,6 +1431,105 @@ test('18. Dedicated Remove CSV & Restore Default + Company Forecast Reset to Def
   assert.ok(dashHtml.includes('resetUploadedWorkersRoster'));
 });
 
+test('19. Zero False Worker Mismatch on Default Demo Data, Full Live DB Roster, Real Active Status & Preserved Accounts on Reset', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  // 1. Default Demo Data NEVER triggers false workerMismatch (even with EMP-106..EMP-122 in baseline machines)
+  const stDefault = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(stDefault.body.fleetMeta.isCustom, false);
+  assert.equal(stDefault.body.workerMismatch.hasMismatch, false);
+  assert.deepEqual(stDefault.body.workerMismatch.unmatchedEmployeeIds, []);
+
+  // 2. Custom Machine CSV referencing missing DB worker EMP-999-MISSING DOES trigger mismatch, whereas valid DB IDs do not
+  const missingCsv = [
+    'Machine ID,Machine Name,Type/Category,Sector,Capacity/Load,Operational_Status,Assigned Workers,Capabilities',
+    'MS-01,Test Unit,CNC-5Axis,Sector A,100/40,Operational,EMP-999-MISSING,Milling',
+  ].join('\n');
+  await httpJson('/api/fleet/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ filename: 'missing_worker_ref.csv', rawText: missingCsv }),
+  });
+  const stMissing = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(stMissing.body.workerMismatch.hasMismatch, true);
+  assert.ok(stMissing.body.workerMismatch.unmatchedEmployeeIds.includes('EMP-999-MISSING'));
+
+  // Reset fleet back to Default Demo Data -> mismatch clears immediately
+  await httpJson('/api/fleet/reset', { method: 'POST', headers: { Cookie: mgrCookie } });
+  const stCleared = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(stCleared.body.workerMismatch.hasMismatch, false);
+
+  // 3. Create new Worker (EMP-771) and Supervisor (sup.shift771@plant.io) accounts -> immediately appear in Team Roster as Active / Logged In
+  const wSignup = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({
+      role: 'worker',
+      factoryCode: '988573',
+      employeeId: 'EMP-771',
+      fullName: 'Devika Rao',
+      skill: 'Electrician',
+      shift: 'Day',
+      password: 'pass771',
+    }),
+  });
+  assert.equal(wSignup.status, 201);
+
+  const supSignup = await httpJson('/api/auth/signup', {
+    method: 'POST',
+    body: JSON.stringify({
+      role: 'supervisor',
+      factoryCode: '988573',
+      email: 'sup.shift771@plant.io',
+      fullName: 'Vikram Menon Sup',
+      sector: 'Sector B — Precision CNC',
+      password: 'pass771sup',
+    }),
+  });
+  assert.equal(supSignup.status, 201);
+
+  const rosterRes = await httpJson('/api/roster', { headers: { Cookie: mgrCookie } });
+  assert.equal(rosterRes.status, 200);
+  const roster = rosterRes.body.roster;
+  const w771 = roster.find((p) => p.employeeId === 'EMP-771');
+  const s771 = roster.find((p) => p.email === 'sup.shift771@plant.io');
+  assert.ok(w771, 'Newly created Worker EMP-771 must appear in Team Roster');
+  assert.ok(s771, 'Newly created Supervisor sup.shift771@plant.io must appear in Team Roster');
+  assert.equal(w771.hasLoggedIn, true);
+  assert.equal(w771.portalStatus, 'Active / Logged In');
+  assert.equal(s771.hasLoggedIn, true);
+  assert.equal(s771.portalStatus, 'Active / Logged In');
+
+  // Seeded specialist accounts also show real active DB status (not hardcoded Pending Portal Login)
+  for (const seedId of ['EMP-101', 'EMP-102', 'EMP-112', 'EMP-129', 'EMP-120', 'EMP-107']) {
+    const rec = roster.find((p) => p.employeeId === seedId);
+    assert.ok(rec, `Missing seed worker ${seedId}`);
+    assert.equal(rec.hasLoggedIn, true);
+    assert.equal(rec.portalStatus, 'Active / Logged In');
+  }
+
+  // 4. Upload temporary Workers CSV then Remove CSV & Restore Default -> user-created EMP-771 and sup.shift771 MUST be preserved
+  await httpJson('/api/workers/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({
+      filename: 'tmp_csv_only.csv',
+      rawText: 'Full Name,Employee ID,Email,Skill / Specialty,Shift,Assigned Machine/Zone\nTemp CSV Only,EMP-995,t995@co.io,Welder,Day,M-13',
+    }),
+  });
+  await httpJson('/api/workers/reset', { method: 'POST', headers: { Cookie: mgrCookie } });
+
+  const finalRoster = (await httpJson('/api/roster', { headers: { Cookie: mgrCookie } })).body.roster;
+  assert.equal(finalRoster.some((p) => p.employeeId === 'EMP-995'), false, 'Temp CSV-only worker should be removed');
+  assert.ok(finalRoster.some((p) => p.employeeId === 'EMP-771'), 'User-created Worker EMP-771 must be preserved on Reset');
+  assert.ok(finalRoster.some((p) => p.email === 'sup.shift771@plant.io'), 'User-created Supervisor must be preserved on Reset');
+});
+
+
 
 
 

@@ -1123,6 +1123,7 @@ function reconcileWorkersWithMachines(state, explicitWorkers = null) {
 }
 
 function computeWorkerMismatchInfo(state, registeredPersonnel = []) {
+  const isCustomFleet = Boolean(state.fleetMeta?.isCustom);
   const registeredWorkers = (registeredPersonnel || []).filter((p) => p.role === 'worker');
   const registeredIds = new Set(
     registeredWorkers.map((p) => String(p.employeeId || '').toUpperCase()).filter(Boolean)
@@ -1134,16 +1135,15 @@ function computeWorkerMismatchInfo(state, registeredPersonnel = []) {
       if (clean) referencedIds.add(clean);
     }
   }
-  const unmatchedEmployeeIds = [...referencedIds].filter((id) => !registeredIds.has(id));
+  const rawUnmatchedIds = [...referencedIds].filter((id) => !registeredIds.has(id));
+  const unmatchedEmployeeIds = isCustomFleet ? rawUnmatchedIds : [];
   const machinesWithoutWorkers = (state.machines || []).filter((m) => !(m.assignedMembers || []).length);
   const expectedWorkerCount = Math.max(referencedIds.size, referencedIds.size + machinesWithoutWorkers.length);
-  const hasMismatch =
-    unmatchedEmployeeIds.length > 0 ||
-    (Boolean(state.fleetMeta?.isCustom) &&
-      (machinesWithoutWorkers.length > 0 || expectedWorkerCount > registeredWorkers.length));
+  const hasMismatch = isCustomFleet && (unmatchedEmployeeIds.length > 0 || machinesWithoutWorkers.length > 0);
 
   return {
     hasMismatch,
+    isCustomFleet,
     registeredWorkerCount: registeredWorkers.length,
     loggedInWorkerCount: registeredWorkers.filter((w) => w.hasLoggedIn).length,
     expectedWorkerCount,
