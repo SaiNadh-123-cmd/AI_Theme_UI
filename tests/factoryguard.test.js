@@ -963,3 +963,136 @@ test('14. Custom Machine Fleet Upload (CSV & JSON), Real-Time Replacement, Compa
   assert.equal(rstRes.body.fleetMeta.isCustom, false);
   assert.equal(rstRes.body.fleetMeta.modeLabel, 'Default Demo Data — Sample Fleet');
 });
+
+test('15. Worker Roster Upload (CSV & JSON), Current DB Workers Fallback, Mismatch Banner & Auto-Assign on Login', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
+  });
+  assert.equal(mIn.status, 200);
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  // 1. Initially custom worker roster is false and Current Registered Database Workers contains EMP-101
+  const initState = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(initState.status, 200);
+  assert.equal(initState.body.workerMeta.isCustom, false);
+  const regWorkers = initState.body.registeredWorkers || [];
+  assert.ok(regWorkers.some((w) => w.employeeId === 'EMP-101' && w.fullName.includes('Arjun Verma')));
+  assert.ok(regWorkers.every((w) => w.portalStatus === 'Active / Logged In' || w.portalStatus === 'Pending Portal Login'));
+
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
+  assert.ok(dashHtml.includes('Upload Workers Data (CSV / JSON)'));
+  assert.ok(dashHtml.includes('Download Sample Worker Template'));
+  assert.ok(dashHtml.includes('Current Registered Database Workers'));
+  assert.ok(dashHtml.includes('Your uploaded machine data references more workers than are currently in the database.'));
+
+  // 2. Worker CSV & JSON template endpoints return HTTP 200 with required columns
+  const tplCsv = await fetch(`${baseUrl}/api/workers/template`, { headers: { Cookie: mgrCookie } });
+  assert.equal(tplCsv.status, 200);
+  const tplCsvText = await tplCsv.text();
+  assert.ok(tplCsvText.includes('Full Name,Employee ID,Email,Skill / Specialty,Shift,Assigned Machine/Zone'));
+
+  const tplJson = await fetch(`${baseUrl}/api/workers/template?format=json`, { headers: { Cookie: mgrCookie } });
+  assert.equal(tplJson.status, 200);
+
+  // 3. Upload a 2-machine custom fleet CSV referencing 0 workers -> workerMismatch.hasMismatch === true across Manager & Worker
+  const zeroWorkerFleetCsv = [
+    'Machine ID,Machine Name,Type/Category,Sector,Capacity/Load,Status,Assigned Workers,Capabilities',
+    'CM-01,Hydraulic Cell One,Hydraulics,Sector A,120/90,Online,,High-pressure hydraulic forming',
+    'CM-02,CNC Precision Two,CNC-5Axis,Sector B,100/75,Online,,5-axis aerospace milling',
+  ].join('\n');
+  const fltUp = await httpJson('/api/fleet/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ filename: 'zero_worker_fleet.csv', rawText: zeroWorkerFleetCsv }),
+  });
+  assert.equal(fltUp.status, 200);
+  assert.equal(fltUp.body.machinesCount, 2);
+
+  const mgrMismatchState = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(mgrMismatchState.body.workerMismatch.hasMismatch, true);
+
+  // 4. Specialist EMP-102 signs into Worker Portal -> Active / Logged In & auto-assigned to CM-01 or CM-02
+  const w102In = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-102', password: 'worker102' }),
+  });
+  assert.equal(w102In.status, 200);
+  const w102Cookie = w102In.headers.get('set-cookie').split(';')[0];
+
+  const w102State = await httpJson('/api/state', { headers: { Cookie: w102Cookie } });
+  assert.equal(w102State.status, 200);
+  assert.equal(w102State.body.workerView.workerMismatch.hasMismatch, true);
+
+  const mgrAfterW102 = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  const emp102Rec = mgrAfterW102.body.registeredWorkers.find((w) => w.employeeId === 'EMP-102');
+  assert.ok(emp102Rec);
+  assert.equal(emp102Rec.hasLoggedIn, true);
+  assert.equal(emp102Rec.portalStatus, 'Active / Logged In');
+  assert.ok(['CM-01', 'CM-02'].includes(emp102Rec.assignedMachineId), `Expected EMP-102 auto-assigned to CM-01 or CM-02, got ${emp102Rec.assignedMachineId}`);
+
+  // 5. Validation rejects empty worker upload with 400
+  const emptyUp = await httpJson('/api/workers/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ filename: 'empty.csv', rawText: '   \n  ' }),
+  });
+  assert.equal(emptyUp.status, 400);
+
+  // 6. Upload 2-worker CSV mapping EMP-201 -> CM-01 and EMP-202 -> CM-02
+  const workersCsv = [
+    'Full Name,Employee ID,Email,Skill / Specialty,Shift,Assigned Machine/Zone',
+    'Rohan Kulkarni,EMP-201,rohan.k@company.io,Hydraulics Specialist,Day,CM-01',
+    'Meera Iyer,EMP-202,meera.i@company.io,CNC Machinist,Night,CM-02',
+  ].join('\n');
+  const wCsvRes = await httpJson('/api/workers/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ filename: 'plant_workers.csv', rawText: workersCsv }),
+  });
+  assert.equal(wCsvRes.status, 200);
+  assert.equal(wCsvRes.body.workerMeta.isCustom, true);
+  assert.equal(wCsvRes.body.uploadedCount, 2);
+  assert.equal(wCsvRes.body.workerMismatch.hasMismatch, false);
+
+  const mgrAfterCsv = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  const cm01 = mgrAfterCsv.body.machines.find((m) => m.id === 'CM-01');
+  const cm02 = mgrAfterCsv.body.machines.find((m) => m.id === 'CM-02');
+  assert.ok(cm01.assignedMembers.includes('EMP-201'));
+  assert.ok(cm02.assignedMembers.includes('EMP-202'));
+  assert.ok(cm01.assignedMembers.length >= 1);
+  assert.ok(cm02.assignedMembers.length >= 1);
+  const emp201BeforeSignin = mgrAfterCsv.body.registeredWorkers.find((w) => w.employeeId === 'EMP-201');
+  assert.equal(emp201BeforeSignin.portalStatus, 'Pending Portal Login');
+
+  // 7. JSON worker upload also succeeds and registers EMP-203
+  const wJsonRes = await httpJson('/api/workers/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({
+      filename: 'extra_workers.json',
+      rawText: JSON.stringify([
+        {
+          'Full Name': 'Karthik Nair',
+          'Employee ID': 'EMP-203',
+          Email: 'karthik.n@company.io',
+          'Skill / Specialty': 'Quality Inspector',
+          Shift: 'Day',
+          'Assigned Machine/Zone': 'CM-02',
+        },
+      ]),
+    }),
+  });
+  assert.equal(wJsonRes.status, 200);
+  assert.equal(wJsonRes.body.workerMeta.isCustom, true);
+  assert.equal(wJsonRes.body.uploadedCount, 1);
+
+  // 8. Reset fleet restores default 20 machines cleanly
+  const rstRes = await httpJson('/api/fleet/reset', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+  });
+  assert.equal(rstRes.status, 200);
+  assert.equal(rstRes.body.machinesCount, 20);
+});
+

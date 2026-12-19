@@ -461,11 +461,116 @@ function parseMachineFleetFile(rawText, filename = 'custom_fleet.csv') {
   return { ok: true, format: 'csv', machines };
 }
 
+const WORKER_ROSTER_TEMPLATE = [
+  'Full Name,Employee ID,Email,Skill / Specialty,Shift,Assigned Machine/Zone',
+  'Aarav Kulkarni,EMP-201,aarav.k@company.com,Fabricator,Day,M-102 / Sector A',
+  'Nandini Rao,EMP-202,nandini.r@company.com,Electrician,Day,M-101 / Sector B',
+  'Ritesh Verma,EMP-203,ritesh.v@company.com,Mechanical Technician,Day,M-101 / Sector B',
+  'Divya Menon,EMP-204,divya.m@company.com,Hydraulics Specialist,Day,M-102 / Sector A',
+  'Sanjay Tiwari,EMP-205,sanjay.t@company.com,Welder,Night,M-103 / Sector A',
+  'Anjali Deshmukh,EMP-206,anjali.d@company.com,Quality Inspector,Day,M-104 / Sector C',
+].join('\n');
+
+function normalizeWorkerRosterEntry(rawObj, index) {
+  const getField = (keys) => {
+    for (const k of Object.keys(rawObj || {})) {
+      const normK = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (keys.includes(normK)) return rawObj[k];
+    }
+    return undefined;
+  };
+
+  const num = index + 1;
+  const rawEmpId = String(getField(['employeeid', 'empid', 'id', 'workerid', 'badgeid']) ?? '').trim().toUpperCase();
+  const employeeId = rawEmpId || `EMP-${200 + num}`;
+  const rawName = String(getField(['fullname', 'name', 'workername', 'employeename']) ?? '').trim();
+  const fullName = rawName || `Operator ${employeeId}`;
+  const rawEmail = String(getField(['email', 'emailaddress', 'mail']) ?? '').trim().toLowerCase() || null;
+  const rawSkill = String(getField(['skillspecialty', 'skill', 'specialty', 'skills', 'specialization']) ?? 'Fabricator').trim() || 'Fabricator';
+  const rawShift = String(getField(['shift', 'workshift']) ?? 'Day').trim();
+  const shift = /night/i.test(rawShift) ? 'Night' : /swing/i.test(rawShift) ? 'Swing' : 'Day';
+  const rawAssigned = String(getField(['assignedmachinezone', 'assignedmachine', 'machine', 'zone', 'sector', 'line']) ?? '').trim();
+
+  const machMatch = rawAssigned.match(/\b([A-Z]{1,4}-\d{1,4})\b/i);
+  const assignedMachineId = machMatch ? machMatch[1].toUpperCase() : null;
+  const sector = rawAssigned && rawAssigned.includes('/')
+    ? rawAssigned.split('/').slice(1).join('/').trim()
+    : rawAssigned && !machMatch
+      ? rawAssigned
+      : 'Sector A — Fabrication';
+
+  return {
+    employeeId,
+    fullName,
+    email: rawEmail,
+    skill: rawSkill,
+    qualification: `${rawSkill} Certified`,
+    experienceYears: 4,
+    sector: sector || 'Sector A — Fabrication',
+    site: 'Site A',
+    shift,
+    availability: 'Available',
+    attendance: 'Present',
+    assignedMachineId,
+    assignedZoneRaw: rawAssigned || sector,
+    assignedTaskId: null,
+  };
+}
+
+function parseWorkerRosterFile(rawText, filename = 'custom_workers.csv') {
+  const clean = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!clean) {
+    return { ok: false, error: 'Uploaded workers file is empty. Provide a valid .csv or .json worker roster file.', workers: [] };
+  }
+
+  const looksJson = clean.startsWith('[') || clean.startsWith('{') || /\.json$/i.test(filename);
+  if (looksJson) {
+    try {
+      const parsed = JSON.parse(clean);
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.workers) ? parsed.workers : null;
+      if (!list || !list.length) {
+        return { ok: false, error: 'JSON must be a non-empty array of worker objects (or { "workers": [...] }).', workers: [] };
+      }
+      const workers = list.map((item, idx) => normalizeWorkerRosterEntry(item || {}, idx));
+      return { ok: true, format: 'json', workers };
+    } catch (err) {
+      return { ok: false, error: `Invalid JSON worker roster file: ${err.message}`, workers: [] };
+    }
+  }
+
+  const rawLines = clean.split(/\r?\n/).filter((l) => l.trim() !== '');
+  if (rawLines.length < 2) {
+    return { ok: false, error: 'CSV worker roster file must include a header row and at least 1 worker row.', workers: [] };
+  }
+
+  const headers = splitCsvLine(rawLines[0]);
+  if (!headers.length) {
+    return { ok: false, error: 'Worker CSV header row could not be parsed.', workers: [] };
+  }
+
+  const workers = [];
+  for (let i = 1; i < rawLines.length; i++) {
+    const cells = splitCsvLine(rawLines[i]);
+    if (!cells.some((c) => c.trim() !== '')) continue;
+    const rowObj = {};
+    headers.forEach((h, idx) => { rowObj[h] = cells[idx] ?? ''; });
+    workers.push(normalizeWorkerRosterEntry(rowObj, workers.length));
+  }
+
+  if (!workers.length) {
+    return { ok: false, error: 'No non-empty worker rows found in CSV file.', workers: [] };
+  }
+
+  return { ok: true, format: 'csv', workers };
+}
+
 module.exports = {
   CSV_TEMPLATE,
   MACHINE_FLEET_TEMPLATE,
+  WORKER_ROSTER_TEMPLATE,
   KNOWN_MACHINES,
   parseCsvDataset,
   serializeValidatedCsv,
   parseMachineFleetFile,
+  parseWorkerRosterFile,
 };

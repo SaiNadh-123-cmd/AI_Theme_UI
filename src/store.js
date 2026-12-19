@@ -194,6 +194,14 @@ function createInitialFactoryState(factoryCode) {
       uploadedAt: null,
       uploadedBy: null,
     },
+    workerMeta: {
+      isCustom: false,
+      modeLabel: 'Current Registered Database Workers',
+      filename: null,
+      uploadedCount: 0,
+      uploadedAt: null,
+      uploadedBy: null,
+    },
     companyIntegrations: [],
     orders: isPrimary
       ? [
@@ -526,6 +534,126 @@ class StorageManager {
     );
   }
 
+  async markUserLogin(userId) {
+    const now = new Date().toISOString();
+    if (this.mode === 'postgres') {
+      await this.pool.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [userId]);
+      return now;
+    }
+    const u = (this.memDb.users || []).find((x) => x.id === userId);
+    if (u) {
+      u.last_login_at = now;
+      this._saveFileDb();
+    }
+    return now;
+  }
+
+  async upsertUploadedWorkers(factoryCode, uploadedWorkers, filename, actorLabel) {
+    const state = await this.getFactoryState(factoryCode);
+    const now = new Date().toISOString();
+    if (!Array.isArray(state.workers)) state.workers = [];
+    if (!Array.isArray(state.teamRoster)) state.teamRoster = [];
+    if (!Array.isArray(state.machines)) state.machines = [];
+
+    for (const w of uploadedWorkers) {
+      // 1. Provision user row in DB so uploaded workers are registered and can sign in immediately
+      const defaultPass = `worker${String(w.employeeId || '').replace(/[^a-z0-9]/gi, '').toLowerCase() || '123'}`;
+      if (this.mode === 'postgres') {
+        await this.pool.query(
+          `INSERT INTO users (role, factory_code, employee_id, email, full_name, sector, skills, shift, password_hash, created_at)
+           VALUES ('worker', $1, $2, $3, $4, $5, $6::jsonb, $7, $8, NOW())
+           ON CONFLICT (employee_id) DO UPDATE SET
+             full_name = EXCLUDED.full_name,
+             email = COALESCE(EXCLUDED.email, users.email),
+             sector = EXCLUDED.sector,
+             skills = EXCLUDED.skills,
+             shift = EXCLUDED.shift`,
+          [factoryCode, w.employeeId, w.email || null, w.fullName, w.sector, JSON.stringify([w.skill]), w.shift, hashPassword(defaultPass)]
+        );
+      } else {
+        const existingUser = (this.memDb.users || []).find(
+          (u) => (u.employee_id || '').toLowerCase() === w.employeeId.toLowerCase()
+        );
+        if (existingUser) {
+          existingUser.full_name = w.fullName;
+          if (w.email) existingUser.email = w.email;
+          existingUser.sector = w.sector;
+          existingUser.skills = [w.skill];
+          existingUser.shift = w.shift;
+        } else {
+          this.memDb.users.push({
+            id: (this.memDb.users[this.memDb.users.length - 1]?.id || 0) + 1,
+            role: 'worker',
+            factory_code: factoryCode,
+            employee_id: w.employeeId,
+            email: w.email || null,
+            full_name: w.fullName,
+            sector: w.sector,
+            skills: [w.skill],
+            shift: w.shift,
+            availability: 'Available',
+            password_hash: hashPassword(defaultPass),
+            created_at: now,
+            last_login_at: null,
+          });
+        }
+      }
+
+      // 2. Sync into state.workers
+      const wIdx = state.workers.findIndex((x) => x.employeeId.toLowerCase() === w.employeeId.toLowerCase());
+      if (wIdx >= 0) {
+        state.workers[wIdx] = {
+          ...state.workers[wIdx],
+          fullName: w.fullName,
+          email: w.email || state.workers[wIdx].email || null,
+          skill: w.skill,
+          sector: w.sector,
+          shift: w.shift,
+          assignedMachineId: w.assignedMachineId || state.workers[wIdx].assignedMachineId || null,
+        };
+      } else {
+        state.workers.push({
+          ...w,
+          joinedAt: now,
+        });
+      }
+
+      // 3. Sync into state.teamRoster
+      const rIdx = state.teamRoster.findIndex(
+        (r) => String(r.employeeId || r.identifier || '').toLowerCase() === w.employeeId.toLowerCase()
+      );
+      const rosterEntry = {
+        id: w.employeeId,
+        fullName: w.fullName,
+        role: 'worker',
+        identifier: w.email || w.employeeId,
+        employeeId: w.employeeId,
+        email: w.email || null,
+        factoryCode,
+        zone: w.assignedZoneRaw || w.sector,
+        skill: w.skill,
+        shift: w.shift,
+        joinedAt: now,
+        isNew: true,
+        source: `Uploaded (${filename})`,
+      };
+      if (rIdx >= 0) state.teamRoster[rIdx] = rosterEntry;
+      else state.teamRoster.unshift(rosterEntry);
+    }
+
+    state.workerMeta = {
+      isCustom: true,
+      modeLabel: 'Custom Company Workers Active',
+      filename,
+      uploadedCount: uploadedWorkers.length,
+      uploadedAt: now,
+      uploadedBy: actorLabel || 'Manager',
+    };
+
+    if (this.mode !== 'postgres') this._saveFileDb();
+    return state;
+  }
+
   async createUser({ role, factoryCode, employeeId, email, fullName, sector, skills, shift, password }) {
     const passwordHash = hashPassword(password);
     let createdUser;
@@ -644,11 +772,23 @@ class StorageManager {
     const merged = new Map();
     const nowMs = Date.now();
     const oneDayMs = 24 * 60 * 60 * 1000;
+    const workerByEmp = new Map((state.workers || []).map((w) => [String(w.employeeId || '').toLowerCase(), w]));
+    const findMachineForEmp = (empId) => {
+      if (!empId) return null;
+      const w = workerByEmp.get(String(empId).toLowerCase());
+      if (w?.assignedMachineId && (state.machines || []).some((m) => m.id === w.assignedMachineId)) {
+        return w.assignedMachineId;
+      }
+      const m = (state.machines || []).find((mach) =>
+        (mach.assignedMembers || []).some((id) => String(id).toLowerCase() === String(empId).toLowerCase())
+      );
+      return m ? m.id : null;
+    };
 
     let registeredUsers = [];
     if (this.mode === 'postgres') {
       const res = await this.pool.query(
-        `SELECT id, role, factory_code, employee_id, email, full_name, sector, skills, shift, created_at
+        `SELECT id, role, factory_code, employee_id, email, full_name, sector, skills, shift, created_at, last_login_at
          FROM users WHERE factory_code = $1 AND role IN ('worker', 'supervisor') ORDER BY created_at DESC`,
         [factoryCode]
       );
@@ -663,7 +803,10 @@ class StorageManager {
       const identifier = u.email || u.employee_id || `USR-${u.id}`;
       const joinedAt = u.created_at ? new Date(u.created_at).toISOString() : new Date().toISOString();
       const ageMs = nowMs - (Date.parse(joinedAt) || nowMs);
-      merged.set(String(identifier).toLowerCase(), {
+      const lastLoginAt = u.last_login_at ? new Date(u.last_login_at).toISOString() : null;
+      const hasLoggedIn = Boolean(lastLoginAt);
+      const key = String(u.employee_id || identifier).toLowerCase();
+      merged.set(key, {
         id: u.id,
         fullName: u.full_name,
         role: u.role,
@@ -675,46 +818,34 @@ class StorageManager {
         skill: (Array.isArray(u.skills) && u.skills[0]) || (u.role === 'supervisor' ? 'Sector Supervisor' : 'Fabricator'),
         shift: u.shift || 'Day',
         joinedAt,
+        lastLoginAt,
+        hasLoggedIn,
+        portalStatus: hasLoggedIn ? 'Active / Logged In' : 'Pending Portal Login',
+        isRegisteredDb: true,
+        assignedMachineId: findMachineForEmp(u.employee_id),
         isNew: ageMs <= oneDayMs,
-        source: 'Registered Account',
+        source: 'Registered Database User',
       });
     }
 
     for (const r of state.teamRoster || []) {
-      const key = String(r.identifier || r.email || r.employeeId || r.fullName).toLowerCase();
+      const key = String(r.employeeId || r.identifier || r.email || r.fullName).toLowerCase();
       if (!merged.has(key)) {
         const ageMs = nowMs - (Date.parse(r.joinedAt) || nowMs);
+        const hasLoggedIn = Boolean(r.hasLoggedIn || r.lastLoginAt);
         merged.set(key, {
           ...r,
+          hasLoggedIn,
+          portalStatus: hasLoggedIn ? 'Active / Logged In' : 'Pending Portal Login',
+          isRegisteredDb: true,
+          assignedMachineId: findMachineForEmp(r.employeeId),
           isNew: Boolean(r.isNew) || ageMs <= oneDayMs,
         });
       }
     }
 
-    // Also include seeded workers & sector leads cleanly without marking baseline seeded crew as "New"
-    for (const w of state.workers || []) {
-      const key = String(w.employeeId || w.fullName).toLowerCase();
-      if (!merged.has(key)) {
-        const isSupSkill = /supervisor/i.test(w.skill || '');
-        merged.set(key, {
-          id: w.employeeId,
-          fullName: w.fullName,
-          role: isSupSkill ? 'supervisor' : 'worker',
-          identifier: w.employeeId,
-          employeeId: w.employeeId,
-          email: null,
-          factoryCode,
-          zone: `${w.site || 'Site A'} • ${w.sector || 'Sector A — Fabrication'}`,
-          skill: w.skill || 'Fabricator',
-          shift: w.shift || 'Day',
-          joinedAt: w.joinedAt || '2026-12-01T06:00:00.000Z',
-          isNew: Boolean(w.joinedAt && nowMs - Date.parse(w.joinedAt) <= oneDayMs),
-          source: 'Plant Baseline Roster',
-        });
-      }
-    }
-
     return [...merged.values()].sort((a, b) => {
+      if (a.hasLoggedIn !== b.hasLoggedIn) return a.hasLoggedIn ? -1 : 1;
       if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
       return (Date.parse(b.joinedAt) || 0) - (Date.parse(a.joinedAt) || 0);
     });
@@ -807,6 +938,16 @@ class StorageManager {
         modeLabel: 'Default Demo Data — Sample Fleet',
         filename: null,
         machineCount: (state.machines || []).length,
+        uploadedAt: null,
+        uploadedBy: null,
+      };
+    }
+    if (!state.workerMeta) {
+      state.workerMeta = {
+        isCustom: false,
+        modeLabel: 'Current Registered Database Workers',
+        filename: null,
+        uploadedCount: 0,
         uploadedAt: null,
         uploadedBy: null,
       };

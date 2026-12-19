@@ -1239,6 +1239,7 @@
         </div>
 
         <!-- Clear Machine-by-Machine Worker Assignment Matrix (#1 to #${appState.machines.length}) right on Manager Overview -->
+        ${renderWorkerMismatchBanner('ov')}
         <div class="glass-panel rounded-2xl p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
             <div class="space-y-1">
@@ -1875,6 +1876,53 @@
       ctx.stroke();
     }
 
+    function renderWorkerMismatchBanner(idSuffix = 'wp') {
+      const wm = appState?.workerMismatch || appState?.workerView?.workerMismatch;
+      if (!wm || !wm.hasMismatch) return '';
+      return `
+        <div id="worker-mismatch-banner-${idSuffix}" class="glass-panel rounded-2xl p-4 sm:p-5 border border-amber-400/55 bg-amber-950/20 space-y-2 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-mono text-[10px] font-bold uppercase">WORKER DATABASE MISMATCH DETECTED</span>
+            <span class="font-mono text-[11px] text-amber-200">DB Workers: <strong>${wm.registeredWorkerCount}</strong> • Logged In: <strong>${wm.loggedInWorkerCount}</strong> • Machines Need Crew: <strong>${wm.machinesWithoutWorkersCount}</strong></span>
+          </div>
+          <p class="text-white text-xs sm:text-sm font-medium leading-relaxed">
+            Your uploaded machine data references more workers than are currently in the database. Upload your company's worker roster above to populate the database, OR have your workers log into the Worker Portal so FactoryGuard AI can automatically register them and assign work based on machine requirements and skill match.
+          </p>
+          ${wm.unmatchedEmployeeIds?.length ? `<div class="font-mono text-[11px] text-amber-300">Unmatched Referenced IDs: ${esc(wm.unmatchedEmployeeIds.join(', '))}</div>` : ''}
+        </div>`;
+    }
+
+    function renderWorkerStatusBadge() {
+      const wm = appState?.workerMeta || appState?.workerView?.workerMeta || { isCustom: false };
+      const regCount = appState?.workforceOverview?.registeredWorkersCount ?? (appState?.registeredWorkers || []).length ?? appState?.workerView?.registeredWorkersCount ?? 0;
+      if (wm.isCustom) {
+        return `<span id="worker-mode-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-mono text-[10px] font-semibold">Custom Company Workers Active • ${esc(wm.filename || 'custom')} (${regCount} in DB)</span>`;
+      }
+      return `<span id="worker-mode-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-sky-500/20 border-sky-400/45 text-sky-200 font-mono text-[10px] font-semibold">Current Registered Database Workers (${regCount} in DB)</span>`;
+    }
+
+    function renderWorkerDataUploadCard(idSuffix = 'wp') {
+      return `
+        <div id="worker-data-upload-card-${idSuffix}" class="glass-panel rounded-2xl p-5 space-y-3 border accent-border text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">WORKFORCE DATABASE SYNC</span>
+                ${renderWorkerStatusBadge()}
+              </div>
+              <h2 class="font-display text-lg font-medium text-white">Upload Workers Data (CSV / JSON)</h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="downloadCustomWorkersTemplate('csv')" class="px-3 py-1.5 rounded-xl glass-panel border border-white/15 font-mono text-[10px] text-[#E2E8F0] hover:text-white">Download Sample Worker Template</button>
+              <label for="custom-workers-file-${idSuffix}" class="cursor-pointer px-4 py-2 rounded-xl bg-ivory text-obsidian font-mono text-xs font-semibold hover:bg-white">Upload Workers CSV / JSON</label>
+              <input id="custom-workers-file-${idSuffix}" type="file" accept=".csv,.json,text/csv,application/json" onchange="handleCustomWorkersFileUpload(event)" class="hidden" />
+            </div>
+          </div>
+          <p class="text-[#CBD5E1]">Upload a <code>.csv</code> or <code>.json</code> roster (<code>Full Name</code>, <code>Employee ID</code>, <code>Email</code>, <code>Skill / Specialty</code>, <code>Shift</code>, <code>Assigned Machine/Zone</code>) to immediately populate registered database workers and fix machine assignment mismatches in real time.</p>
+          ${renderWorkerMismatchBanner(idSuffix)}
+        </div>`;
+    }
+
     // 7. WORKER & TECHNICIAN DASHBOARD (AI Query Engine #21+ + Report Machine Problem + Change & Off-Shift Notifications + Tasks)
     function renderWorkerDashboard() {
       const wv = appState.workerView || {
@@ -1911,6 +1959,8 @@
               <button onclick="updateAttendance('${esc(p.employeeId)}', 'Present', 'Unavailable')" class="px-3 py-1.5 rounded-xl glass-panel text-xs font-semibold text-[#CBD5E1]">Mark Unavailable</button>
             </div>
           </div>
+
+          ${appState.user.role === 'manager' || appState.user.role === 'supervisor' ? renderWorkerDataUploadCard('wp') : renderWorkerMismatchBanner('wp')}
 
           <!-- Actionable Specialist Dispatch Alerts (Accept & Go / Reject) -->
           ${
@@ -2172,31 +2222,40 @@
     }
 
     function renderWorkforceModule() {
+      const regWorkers = Array.isArray(appState.registeredWorkers) && appState.registeredWorkers.length
+        ? appState.registeredWorkers
+        : getMergedTeamRoster().filter((p) => p.role === 'worker');
       return `
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div class="lg:col-span-5 glass-panel rounded-2xl p-5 space-y-3 text-xs">
-            <h1 class="font-display text-lg font-medium text-white">Skill-Based Workforce Request</h1>
-            <form onsubmit="submitWorkforceRequest(event)" class="space-y-2.5">
-              <select id="wr-sector" class="fg-input w-full rounded-xl px-3 py-2">${appState.sectors.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}</select>
-              <div class="grid grid-cols-3 gap-2">
-                <select id="wr-skill" class="fg-input rounded-xl px-2 py-2"><option>Fabricator</option><option>Electrician</option><option>CNC Operator</option><option>Maintenance Tech</option><option>QA Inspector</option></select>
-                <input id="wr-count" type="number" min="1" max="10" value="2" class="fg-input rounded-xl px-3 py-2" />
-                <select id="wr-shift" class="fg-input rounded-xl px-2 py-2"><option>Day</option><option>Night</option></select>
+        <div class="space-y-5">
+          ${renderWorkerDataUploadCard('wf')}
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div class="lg:col-span-5 glass-panel rounded-2xl p-5 space-y-3 text-xs">
+              <h1 class="font-display text-lg font-medium text-white">Skill-Based Workforce Request</h1>
+              <form onsubmit="submitWorkforceRequest(event)" class="space-y-2.5">
+                <select id="wr-sector" class="fg-input w-full rounded-xl px-3 py-2">${appState.sectors.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}</select>
+                <div class="grid grid-cols-3 gap-2">
+                  <select id="wr-skill" class="fg-input rounded-xl px-2 py-2"><option>Fabricator</option><option>Electrician</option><option>Mechanical Technician</option><option>Hydraulics Specialist</option><option>Welder</option><option>Quality Inspector</option><option>CNC Operator</option></select>
+                  <input id="wr-count" type="number" min="1" max="10" value="2" class="fg-input rounded-xl px-3 py-2" />
+                  <select id="wr-shift" class="fg-input rounded-xl px-2 py-2"><option>Day</option><option>Night</option></select>
+                </div>
+                <input id="wr-reason" type="text" value="Urgent workload rebalancing" class="fg-input w-full rounded-xl px-3 py-2" required />
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-ivory text-obsidian font-mono font-semibold">NOTIFY ELIGIBLE WORKERS</button>
+              </form>
+              ${(appState.workforceRequests || []).map((r) => `<div class="rounded-xl bg-[#040712]/70 border border-white/10 p-3"><div class="font-mono accent-text">${esc(r.requestId)} (${esc(r.status)})</div><div class="text-white">${esc(r.count)} × ${esc(r.skill)} • Eligible: ${esc(r.eligibleEmployeeIds.join(', '))}</div></div>`).join('')}
+            </div>
+            <div class="lg:col-span-7 glass-panel rounded-2xl p-5 space-y-3 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="font-display text-lg font-medium text-white">Registered Database Workers &amp; Machine Assignments (${regWorkers.length})</h2>
+                ${renderWorkerStatusBadge()}
               </div>
-              <input id="wr-reason" type="text" value="Urgent workload rebalancing" class="fg-input w-full rounded-xl px-3 py-2" required />
-              <button type="submit" class="w-full py-2.5 rounded-xl bg-ivory text-obsidian font-mono font-semibold">NOTIFY ELIGIBLE WORKERS</button>
-            </form>
-            ${(appState.workforceRequests || []).map((r) => `<div class="rounded-xl bg-[#040712]/70 border border-white/10 p-3"><div class="font-mono accent-text">${esc(r.requestId)} (${esc(r.status)})</div><div class="text-white">${esc(r.count)} × ${esc(r.skill)} • Eligible: ${esc(r.eligibleEmployeeIds.join(', '))}</div></div>`).join('')}
-          </div>
-          <div class="lg:col-span-7 glass-panel rounded-2xl p-5 space-y-3 text-xs">
-            <h2 class="font-display text-lg font-medium text-white">Factory Workforce &amp; Machine Assignments (${appState.workers.length})</h2>
-            <div class="max-h-96 overflow-y-auto">
-              <table class="w-full text-left">
-                <thead class="font-mono text-[10px] uppercase text-[#CBD5E1] border-b border-white/10"><tr><th class="py-2">ID</th><th class="py-2">Name</th><th class="py-2">Skill</th><th class="py-2">Machine</th><th class="py-2">Availability</th></tr></thead>
-                <tbody class="divide-y divide-white/5">
-                  ${appState.workers.map((w) => `<tr><td class="py-2 font-mono accent-text">${esc(w.employeeId)}</td><td class="py-2 text-white">${esc(w.fullName)}</td><td class="py-2">${esc(w.skill)}</td><td class="py-2 font-mono text-emerald-300">${esc(w.assignedMachineId || 'Reserve')}</td><td class="py-2">${esc(w.availability)}</td></tr>`).join('')}
-                </tbody>
-              </table>
+              <div class="max-h-96 overflow-y-auto">
+                <table class="w-full text-left">
+                  <thead class="font-mono text-[10px] uppercase text-[#CBD5E1] border-b border-white/10"><tr><th class="py-2 pr-2">ID</th><th class="py-2 pr-2">Name</th><th class="py-2 pr-2">Skill</th><th class="py-2 pr-2">Machine</th><th class="py-2">Portal Status</th></tr></thead>
+                  <tbody class="divide-y divide-white/5">
+                    ${regWorkers.map((w) => `<tr><td class="py-2 pr-2 font-mono accent-text">${esc(w.employeeId || w.identifier)}</td><td class="py-2 pr-2 text-white font-medium">${esc(w.fullName)}</td><td class="py-2 pr-2">${esc(w.skill)}</td><td class="py-2 pr-2 font-mono text-emerald-300">${esc(w.assignedMachineId || 'Auto-Assign on Login')}</td><td class="py-2"><span class="px-2 py-0.5 rounded-full border font-mono text-[10px] ${w.hasLoggedIn ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' : 'bg-amber-500/15 border-amber-400/40 text-amber-200'}">${esc(w.portalStatus || (w.hasLoggedIn ? 'Active / Logged In' : 'Pending Portal Login'))}</span></td></tr>`).join('') || '<tr><td colspan="5" class="py-4 text-center text-[#CBD5E1]">No registered database workers found.</td></tr>'}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>`;
@@ -2239,14 +2298,19 @@
       ];
 
       return `
+        <div class="space-y-5">
+        ${renderWorkerDataUploadCard('tr')}
         <div id="team-roster-panel" class="glass-panel rounded-2xl p-5 space-y-4 text-xs">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
-            <div>
-              <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">PERSONNEL &amp; NEW JOINERS DIRECTORY</div>
-              <h1 class="font-display text-xl font-medium text-white">Team Roster (${all.length} Registered &amp; Active Personnel • ${newCount} New)</h1>
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">PERSONNEL &amp; NEW JOINERS DIRECTORY</span>
+                ${renderWorkerStatusBadge()}
+              </div>
+              <h1 class="font-display text-xl font-medium text-white">Team Roster (${all.length} Registered Database &amp; Uploaded Personnel • ${newCount} New)</h1>
             </div>
             <div class="flex flex-wrap gap-1.5" role="group" aria-label="Roster Role Filter">
-              ${filters.map((f) => `<button id="roster-filter-${f.key}" onclick="rosterRoleFilter='${f.key}'; renderActiveModule();" class="px-3 py-1.5 rounded-xl font-mono text-[11px] border transition-all ${rosterRoleFilter === f.key ? 'accent-border accent-soft-bg text-white font-semibold' : 'border-white/10 text-[#CBD5E1] hover:text-white'}">${esc(f.label)}</button>`).join('')}
+              ${filters.map((f) => `<button id="roster-filter-${f.key}" onclick="rosterRoleFilter='${f.key}'; renderActiveModule();" class="px-3 py-1.5 rounded-xl font-mono text-[11px] border ${rosterRoleFilter === f.key ? 'accent-border accent-soft-bg text-white font-semibold' : 'border-white/10 text-[#CBD5E1] hover:text-white'}">${esc(f.label)}</button>`).join('')}
             </div>
           </div>
 
@@ -2257,14 +2321,17 @@
                   <th class="py-2 pr-3">Full Name</th>
                   <th class="py-2 pr-3">Role</th>
                   <th class="py-2 pr-3">Email / ID</th>
-                  <th class="py-2 pr-3">Factory Code / Zone</th>
+                  <th class="py-2 pr-3">Machine / Zone</th>
                   <th class="py-2 pr-3">Shift &amp; Skill</th>
+                  <th class="py-2 pr-3">Portal Login Status</th>
                   <th class="py-2">Joined Timestamp</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-white/5">
                 ${filtered.map((p) => {
                   const joinedStr = p.joinedAt ? new Date(p.joinedAt).toLocaleString() : 'Seeded';
+                  const loggedIn = Boolean(p.hasLoggedIn);
+                  const statusLbl = p.portalStatus || (loggedIn ? 'Active / Logged In' : 'Pending Portal Login');
                   return `
                     <tr class="${p.isNew ? 'bg-emerald-500/[0.06]' : ''}">
                       <td class="py-2.5 pr-3">
@@ -2277,14 +2344,18 @@
                         <span class="px-2 py-0.5 rounded-full border font-mono text-[10px] uppercase ${p.role === 'supervisor' ? 'bg-purple-500/20 border-purple-400/45 text-purple-200' : 'bg-sky-500/20 border-sky-400/45 text-sky-200'}">${esc(p.role)}</span>
                       </td>
                       <td class="py-2.5 pr-3 font-mono accent-text font-semibold">${esc(p.identifier || p.email || p.employeeId || 'N/A')}</td>
-                      <td class="py-2.5 pr-3 text-[#CBD5E1]"><span class="font-mono text-white">${esc(p.factoryCode)}</span> • ${esc(p.zone || 'Plant Floor')}</td>
+                      <td class="py-2.5 pr-3 text-[#CBD5E1]">${p.assignedMachineId ? `<span class="font-mono text-emerald-300 font-semibold">${esc(p.assignedMachineId)}</span> • ` : ''}${esc(p.zone || 'Plant Floor')}</td>
                       <td class="py-2.5 pr-3 font-mono text-[#CBD5E1]">${esc(p.shift || 'Day')} • ${esc(p.skill || 'Operations')}</td>
+                      <td class="py-2.5 pr-3">
+                        <span class="px-2 py-0.5 rounded-full border font-mono text-[10px] ${loggedIn ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' : 'bg-amber-500/15 border-amber-400/40 text-amber-200'}">${esc(statusLbl)}</span>
+                      </td>
                       <td class="py-2.5 font-mono text-[11px] text-[#CBD5E1]">${esc(joinedStr)}</td>
                     </tr>`;
-                }).join('') || '<tr><td colspan="6" class="py-6 text-center text-[#CBD5E1]">No matching workers or supervisors found.</td></tr>'}
+                }).join('') || '<tr><td colspan="7" class="py-6 text-center text-[#CBD5E1]">No matching workers or supervisors found.</td></tr>'}
               </tbody>
             </table>
           </div>
+        </div>
         </div>`;
     }
 
@@ -3339,6 +3410,29 @@
       } finally {
         if (btn) btn.disabled = false;
       }
+    }
+
+    async function handleCustomWorkersFileUpload(e) {
+      const file = e?.target?.files?.[0];
+      if (!file) return;
+      try {
+        const rawText = await file.text();
+        const res = await api('/api/workers/upload', {
+          method: 'POST',
+          body: JSON.stringify({ rawText, filename: file.name }),
+        });
+        await refreshState();
+        notifyRealtimeTabs();
+        showToast(`Synced ${res.uploadedCount} workers (${file.name}) -> ${res.assignments.length} machine assignments updated.`);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        e.target.value = '';
+      }
+    }
+
+    function downloadCustomWorkersTemplate(fmt = 'csv') {
+      window.location.href = `/api/workers/template?format=${encodeURIComponent(fmt)}`;
     }
     async function saveThresholds(e) { e.preventDefault(); try { const r = await api('/api/thresholds', { method: 'PUT', body: JSON.stringify({ tempWarningC: Number(document.getElementById('th-tw').value), tempCriticalC: Number(document.getElementById('th-tc').value), vibWarningMmS: Number(document.getElementById('th-vw').value), vibCriticalMmS: Number(document.getElementById('th-vc').value), defectWarnPct: Number(document.getElementById('th-dw').value), criticalCutoff: Number(document.getElementById('th-cc').value), highCutoff: Number(document.getElementById('th-hc').value) }) }); await refreshState(); showToast(`Saved (${r.changes.length} risk changes).`); } catch (e) { showToast(e.message, true); } }
     async function resetThresholds() { if (!confirm('Restore default thresholds?')) return; try { await api('/api/thresholds/reset', { method: 'POST' }); await refreshState(); showToast('Defaults restored.'); } catch (e) { showToast(e.message, true); } }

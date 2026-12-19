@@ -947,6 +947,124 @@ async function computeCsvFuturePredictions(state, { records, evaluation, csvFile
   return report;
 }
 
+const SKILL_KEYWORDS_MAP = {
+  fabricator: /(fabricat|press|stamp|forge|sheet|frame|die)/i,
+  electrician: /(electric|weld|laser|induction|power|plc|panel|cnc)/i,
+  mechanical: /(cnc|mill|lathe|hobber|grinder|bore|spindle|rotor|mech)/i,
+  hydraulic: /(hydraulic|press|forge|die|fluid|pump|cylinder)/i,
+  welder: /(weld|plasma|laser|mig|arc|seam|frame)/i,
+  quality: /(qa|quality|inspect|cmm|test|torque|balanc|calib|metrology|assembly)/i,
+};
+
+function computeMachineSkillScore(machine, workerSkill, workerSector = '') {
+  const skillLower = String(workerSkill || '').toLowerCase();
+  const machText = `${machine.processType || ''} ${machine.name || ''} ${machine.capabilities || ''} ${machine.sector || ''}`;
+  let score = 0;
+
+  if (/weld/.test(skillLower) && SKILL_KEYWORDS_MAP.welder.test(machText)) score += 50;
+  else if (/hydraulic/.test(skillLower) && SKILL_KEYWORDS_MAP.hydraulic.test(machText)) score += 50;
+  else if (/electric/.test(skillLower) && SKILL_KEYWORDS_MAP.electrician.test(machText)) score += 50;
+  else if (/(quality|qa|inspect)/.test(skillLower) && SKILL_KEYWORDS_MAP.quality.test(machText)) score += 50;
+  else if (/fabricat/.test(skillLower) && SKILL_KEYWORDS_MAP.fabricator.test(machText)) score += 50;
+  else if (/(mechanic|cnc|maint|machinist|operator)/.test(skillLower) && SKILL_KEYWORDS_MAP.mechanical.test(machText)) score += 50;
+
+  const assignedCount = (machine.assignedMembers || []).length;
+  if (assignedCount === 0) score += 40;
+  else score -= assignedCount * 8;
+
+  if (machine.operationalStatus === 'Online') score += 20;
+  if (workerSector && machine.sector && machine.sector.toLowerCase().includes(workerSector.toLowerCase().split('—')[0].trim())) {
+    score += 10;
+  }
+  score += Math.min(10, Math.round((machine.freeCapacityUnits || 20) / 10));
+  return score;
+}
+
+function assignWorkerBySkillToFleet(state, workerObj, preferredMachineId = null) {
+  const machines = state.machines || [];
+  if (!machines.length || !workerObj?.employeeId) return null;
+  const empId = workerObj.employeeId;
+
+  // 1. Honor explicit machine assignment if that machine exists in current fleet
+  let targetMachine = preferredMachineId
+    ? machines.find((m) => m.id.toLowerCase() === String(preferredMachineId).toLowerCase())
+    : null;
+
+  // 2. Otherwise check if any machine in current fleet already lists this employee
+  if (!targetMachine) {
+    targetMachine = machines.find((m) =>
+      (m.assignedMembers || []).some((id) => String(id).toLowerCase() === empId.toLowerCase())
+    );
+  }
+
+  // 3. Otherwise choose highest skill-matched machine (prioritizing machines needing crew)
+  if (!targetMachine) {
+    const ranked = [...machines]
+      .map((m) => ({ m, score: computeMachineSkillScore(m, workerObj.skill, workerObj.sector) }))
+      .sort((a, b) => b.score - a.score);
+    targetMachine = ranked[0]?.m || machines[0];
+  }
+
+  if (targetMachine) {
+    if (!Array.isArray(targetMachine.assignedMembers)) targetMachine.assignedMembers = [];
+    if (!targetMachine.assignedMembers.some((id) => String(id).toLowerCase() === empId.toLowerCase())) {
+      targetMachine.assignedMembers.push(empId);
+    }
+    workerObj.assignedMachineId = targetMachine.id;
+    workerObj.sector = workerObj.sector || targetMachine.sector;
+  }
+  return targetMachine;
+}
+
+function reconcileWorkersWithMachines(state, explicitWorkers = null) {
+  const list = explicitWorkers || state.workers || [];
+  const assignments = [];
+  for (const w of list) {
+    const mach = assignWorkerBySkillToFleet(state, w, w.assignedMachineId);
+    if (mach) {
+      assignments.push({
+        employeeId: w.employeeId,
+        fullName: w.fullName,
+        skill: w.skill,
+        assignedMachineId: mach.id,
+        machineName: mach.name,
+      });
+    }
+  }
+  return assignments;
+}
+
+function computeWorkerMismatchInfo(state, registeredPersonnel = []) {
+  const registeredWorkers = (registeredPersonnel || []).filter((p) => p.role === 'worker');
+  const registeredIds = new Set(
+    registeredWorkers.map((p) => String(p.employeeId || '').toUpperCase()).filter(Boolean)
+  );
+  const referencedIds = new Set();
+  for (const m of state.machines || []) {
+    for (const id of m.assignedMembers || []) {
+      const clean = String(id || '').trim().toUpperCase();
+      if (clean) referencedIds.add(clean);
+    }
+  }
+  const unmatchedEmployeeIds = [...referencedIds].filter((id) => !registeredIds.has(id));
+  const machinesWithoutWorkers = (state.machines || []).filter((m) => !(m.assignedMembers || []).length);
+  const expectedWorkerCount = Math.max(referencedIds.size, referencedIds.size + machinesWithoutWorkers.length);
+  const hasMismatch =
+    unmatchedEmployeeIds.length > 0 ||
+    (Boolean(state.fleetMeta?.isCustom) &&
+      (machinesWithoutWorkers.length > 0 || expectedWorkerCount > registeredWorkers.length));
+
+  return {
+    hasMismatch,
+    registeredWorkerCount: registeredWorkers.length,
+    loggedInWorkerCount: registeredWorkers.filter((w) => w.hasLoggedIn).length,
+    expectedWorkerCount,
+    unmatchedEmployeeIds,
+    machinesWithoutWorkersCount: machinesWithoutWorkers.length,
+    machinesWithoutWorkersIds: machinesWithoutWorkers.map((m) => m.id),
+  };
+}
+
 module.exports = {
   executeAutonomousIncidentDecision,
   checkExpiredIncidentSlas,
@@ -954,4 +1072,7 @@ module.exports = {
   processTechnicianQueryUpdate,
   computeCsvFuturePredictions,
   findSpecialistWorkerForDispatch,
+  assignWorkerBySkillToFleet,
+  reconcileWorkersWithMachines,
+  computeWorkerMismatchInfo,
 };

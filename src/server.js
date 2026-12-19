@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const { StorageManager, verifyPassword, DEMO_SPECIALIST_WORKERS, getDefaultDemoMachines } = require('./store');
-const { CSV_TEMPLATE, MACHINE_FLEET_TEMPLATE, parseCsvDataset, serializeValidatedCsv, parseMachineFleetFile } = require('./engines/csvParser');
+const { CSV_TEMPLATE, MACHINE_FLEET_TEMPLATE, WORKER_ROSTER_TEMPLATE, parseCsvDataset, serializeValidatedCsv, parseMachineFleetFile, parseWorkerRosterFile } = require('./engines/csvParser');
 const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./engines/riskEngine');
 const { generateExplanation, fetchAiLiveDemandRate, normalizeRoleKey } = require('./engines/aiEngine');
 const {
@@ -13,6 +13,9 @@ const {
   processTechnicianQueryUpdate,
   computeCsvFuturePredictions,
   findSpecialistWorkerForDispatch,
+  assignWorkerBySkillToFleet,
+  reconcileWorkersWithMachines,
+  computeWorkerMismatchInfo,
 } = require('./engines/autonomousEngine');
 const { SCENARIOS } = require('./engines/scenarios');
 
@@ -456,6 +459,18 @@ app.post('/api/auth/signup', async (req, res) => {
       shift: String(req.body.shift || 'Day'),
       password,
     });
+    if (user.role === 'worker' && user.employee_id) {
+      const st = await store.getFactoryState(user.factory_code);
+      const wRec = (st.workers || []).find((w) => w.employeeId.toLowerCase() === user.employee_id.toLowerCase());
+      if (wRec) {
+        wRec.hasLoggedIn = true;
+        wRec.lastLoginAt = new Date().toISOString();
+        const machInFleet = (st.machines || []).some((m) => m.id === wRec.assignedMachineId);
+        if (!machInFleet) wRec.assignedMachineId = null;
+        assignWorkerBySkillToFleet(st, wRec);
+        await store.saveFactoryState(user.factory_code, st);
+      }
+    }
     const token = await store.createSession(user.id);
     setSessionCookie(res, token);
     await store.appendAuditLog({
@@ -494,6 +509,86 @@ app.post('/api/auth/signin', async (req, res) => {
   const user = await store.findUserByLogin({ role, identifier, factoryCode });
   if (!user || !verifyPassword(password, user.password_hash)) {
     return res.status(401).json({ error: 'Invalid credentials or factory authorization.' });
+  }
+
+  const loginTime = await store.markUserLogin(user.id);
+  if (user.role === 'worker' && user.employee_id) {
+    const st = await store.getFactoryState(user.factory_code);
+    if (!Array.isArray(st.workers)) st.workers = [];
+    if (!Array.isArray(st.teamRoster)) st.teamRoster = [];
+    if (!Array.isArray(st.managerNotifications)) st.managerNotifications = [];
+
+    let wRec = st.workers.find((w) => w.employeeId.toLowerCase() === user.employee_id.toLowerCase());
+    const skillName = (Array.isArray(user.skills) && user.skills[0]) || 'Fabricator';
+    if (!wRec) {
+      wRec = {
+        employeeId: user.employee_id,
+        fullName: user.full_name,
+        email: user.email || null,
+        skill: skillName,
+        qualification: `${skillName} Certified`,
+        experienceYears: 4,
+        sector: user.sector || 'Sector A — Fabrication',
+        site: 'Site A',
+        shift: user.shift || 'Day',
+        availability: 'Available',
+        attendance: 'Present',
+        assignedMachineId: null,
+        assignedTaskId: null,
+        joinedAt: user.created_at || loginTime,
+      };
+      st.workers.push(wRec);
+    }
+    wRec.hasLoggedIn = true;
+    wRec.lastLoginAt = loginTime;
+    wRec.availability = 'Available';
+    wRec.attendance = 'Present';
+
+    const hasExistingValidMachine = Boolean(
+      wRec.assignedMachineId && (st.machines || []).some((m) => m.id === wRec.assignedMachineId)
+    );
+    if (!hasExistingValidMachine) {
+      wRec.assignedMachineId = null;
+    }
+    const prevMachine = wRec.assignedMachineId;
+    const assignedMach = assignWorkerBySkillToFleet(st, wRec, prevMachine);
+
+    const rIdx = st.teamRoster.findIndex(
+      (r) => String(r.employeeId || r.identifier || '').toLowerCase() === user.employee_id.toLowerCase()
+    );
+    const rosterObj = {
+      id: user.id,
+      fullName: user.full_name,
+      role: 'worker',
+      identifier: user.employee_id,
+      employeeId: user.employee_id,
+      email: user.email || null,
+      factoryCode: user.factory_code,
+      zone: user.sector || wRec.sector,
+      skill: skillName,
+      shift: user.shift || wRec.shift || 'Day',
+      joinedAt: user.created_at || loginTime,
+      lastLoginAt: loginTime,
+      hasLoggedIn: true,
+      isNew: Boolean(user.created_at && Date.now() - Date.parse(user.created_at) <= 86400000),
+      source: 'Registered Database User',
+    };
+    if (rIdx >= 0) st.teamRoster[rIdx] = { ...st.teamRoster[rIdx], ...rosterObj };
+    else st.teamRoster.unshift(rosterObj);
+
+    if (assignedMach && !prevMachine) {
+      st.managerNotifications.unshift({
+        id: `MNF-WLOGIN-${Date.now().toString().slice(-5)}-${user.employee_id}`,
+        type: 'WORKER_PORTAL_AUTO_ASSIGNED',
+        severity: 'Nominal',
+        machineId: assignedMach.id,
+        title: `Worker Portal Login & Auto-Assigned: ${user.full_name} (${user.employee_id}) -> ${assignedMach.id}`,
+        message: `${user.full_name} (${skillName}) logged into the Worker Portal and was automatically skill-matched & assigned to #${assignedMach.machineNumber} (${assignedMach.name}).`,
+        verified: true,
+        createdAt: loginTime,
+      });
+    }
+    await store.saveFactoryState(user.factory_code, st);
   }
 
   const token = await store.createSession(user.id);
@@ -597,6 +692,9 @@ app.get('/api/state', requireAuth, async (req, res) => {
     scenarioTag: state.activeScenario,
   });
 
+  const fullRoster = await store.listPersonnelRoster(factoryCode, state);
+  const workerMismatch = computeWorkerMismatchInfo(state, fullRoster);
+
   // Worker RBAC view: hides factory-wide financial analytics & management reports
   if (req.user.role === 'worker') {
     const empId = req.user.employee_id;
@@ -611,7 +709,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
         shift: req.user.shift || 'Day',
         availability: 'Available',
         attendance: 'Present',
-        assignedMachineId: 'M-201',
+        assignedMachineId: (state.machines && state.machines[0]?.id) || 'M-201',
         assignedTaskId: null,
       };
 
@@ -662,6 +760,9 @@ app.get('/api/state', requireAuth, async (req, res) => {
         assignedMachine,
         activeShift: state.activeShift || 'Day',
         fleetMeta: state.fleetMeta || { isCustom: false, modeLabel: 'Default Demo Data — Sample Fleet', machineCount: (state.machines || []).length },
+        workerMeta: state.workerMeta || { isCustom: false, modeLabel: 'Current Registered Database Workers' },
+        workerMismatch,
+        registeredWorkersCount: fullRoster.filter((p) => p.role === 'worker').length,
         nextMachineNumber: (state.machines || []).length + 1,
         machines: (state.machines || []).map((m, idx) => ({
           machineNumber: m.machineNumber || idx + 1,
@@ -740,6 +841,9 @@ app.get('/api/state', requireAuth, async (req, res) => {
     thresholds: state.thresholds,
     uploadedDatasetMeta: state.uploadedDatasetMeta,
     fleetMeta: state.fleetMeta || { isCustom: false, modeLabel: 'Default Demo Data — Sample Fleet', machineCount: (state.machines || []).length },
+    workerMeta: state.workerMeta || { isCustom: false, modeLabel: 'Current Registered Database Workers' },
+    workerMismatch,
+    registeredWorkers: fullRoster.filter((p) => p.role === 'worker'),
     companyIntegrations: state.companyIntegrations || [],
     sectors,
     machines: state.machines,
@@ -749,6 +853,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
     workforceOverview: {
       activeShift,
       totalWorkers: allWorkers.length,
+      registeredWorkersCount: fullRoster.filter((p) => p.role === 'worker').length,
       workersAvailableCount,
       workersWorkingCount,
       offShiftExtraCount,
@@ -756,7 +861,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
     },
     liveDemandRate: state.liveDemandRate || null,
     technicianQueries: state.technicianQueries || [],
-    teamRoster: await store.listPersonnelRoster(factoryCode, state),
+    teamRoster: fullRoster,
     latestPredictionReport: state.latestPredictionReport || null,
     machineIncidents: state.machineIncidents || [],
     managerNotifications: state.managerNotifications || [],
@@ -2453,6 +2558,78 @@ app.post('/api/integrations/submit', requireAuth, requireRole('manager', 'superv
   });
 
   return res.status(201).json({ ok: true, integration: submission, totalSubmissions: state.companyIntegrations.length });
+});
+
+// =========================================================================
+// WORKER ROSTER DATA UPLOAD (CSV / JSON), TEMPLATE & SKILL AUTO-ASSIGNMENT
+// =========================================================================
+app.get('/api/workers/template', requireAuth, (req, res) => {
+  const fmt = String(req.query.format || 'csv').toLowerCase();
+  if (fmt === 'json') {
+    const sample = parseWorkerRosterFile(WORKER_ROSTER_TEMPLATE, 'sample_worker_roster_template.csv');
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', 'attachment; filename="sample_worker_roster_template.json"');
+    return res.send(JSON.stringify(sample.workers.map((w) => ({
+      'Full Name': w.fullName,
+      'Employee ID': w.employeeId,
+      Email: w.email,
+      'Skill / Specialty': w.skill,
+      Shift: w.shift,
+      'Assigned Machine/Zone': w.assignedZoneRaw,
+    })), null, 2));
+  }
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="sample_worker_roster_template.csv"');
+  return res.send(WORKER_ROSTER_TEMPLATE);
+});
+
+app.post('/api/workers/upload', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const rawText = String(req.body?.rawText || req.body?.csvText || '');
+  const filename = String(req.body?.filename || 'custom_workers_roster.csv').trim();
+  const parsed = parseWorkerRosterFile(rawText, filename);
+  if (!parsed.ok) {
+    return res.status(400).json({ error: parsed.error });
+  }
+
+  const actor = req.user.full_name || req.user.email || req.user.employee_id || req.user.role;
+  const state = await store.upsertUploadedWorkers(req.user.factory_code, parsed.workers, filename, actor);
+  const uploadedIds = new Set(parsed.workers.map((w) => w.employeeId.toLowerCase()));
+  const targetWorkers = (state.workers || []).filter((w) => uploadedIds.has(w.employeeId.toLowerCase()));
+  const assignments = reconcileWorkersWithMachines(state, targetWorkers);
+
+  const now = new Date().toISOString();
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  state.managerNotifications.unshift({
+    id: `MNF-WUP-${Date.now().toString().slice(-5)}`,
+    type: 'WORKERS_ROSTER_UPLOADED',
+    severity: 'Nominal',
+    title: `Uploaded ${parsed.workers.length} Workers (${filename}) & Reconciled Machines`,
+    message: `${actor} uploaded ${parsed.workers.length} company workers; FactoryGuard AI assigned them across active machines (${assignments.length} machine links updated).`,
+    verified: true,
+    createdAt: now,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  const fullRoster = await store.listPersonnelRoster(req.user.factory_code, state);
+  const workerMismatch = computeWorkerMismatchInfo(state, fullRoster);
+
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'CUSTOM_WORKERS_UPLOADED',
+    details: { filename, uploadedCount: parsed.workers.length, assignmentsCount: assignments.length },
+  });
+
+  return res.json({
+    ok: true,
+    workerMeta: state.workerMeta,
+    uploadedCount: parsed.workers.length,
+    registeredWorkersCount: fullRoster.filter((p) => p.role === 'worker').length,
+    assignments,
+    workerMismatch,
+  });
 });
 
 app.use(express.static(path.join(ROOT_DIR, 'public')));
