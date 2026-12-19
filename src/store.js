@@ -90,6 +90,36 @@ const DEMO_SPECIALIST_WORKERS = [
   { employeeId: 'EMP-107', fullName: 'Meera Krishnan', roleLabel: 'Quality Inspector',     skill: 'Quality Inspector',     sector: 'Sector C — Assembly & QA', shift: 'Day', assignedMachineId: 'M-05',  password: 'worker107' },
 ];
 
+function getDefaultDemoMachines(factoryCode) {
+  const isPrimary = factoryCode === (process.env.FACTORY_CODE || '988573');
+  return isPrimary
+    ? [
+        { machineNumber: 1, id: 'M-01', name: 'CNC Milling Unit 01', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-B2'], capabilities: '5-Axis Milling, Titanium Slotting', capacityUnits: 100, workloadUnits: 55, freeCapacityUnits: 45, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 110, supplyUnitsReq: 100, assignedMembers: ['EMP-106', 'EMP-109'] },
+        { machineNumber: 2, id: 'M-02', name: 'Hydraulic Press 02', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400', 'DIE-420'], capabilities: '400T Heavy Stamping, Frame Forming', capacityUnits: 100, workloadUnits: 75, freeCapacityUnits: 25, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 125, supplyUnitsReq: 120, assignedMembers: ['EMP-101', 'EMP-110'] },
+        { machineNumber: 3, id: 'M-03', name: 'Precision Lathe 03', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-C4'], capabilities: 'High-RPM Turning, Concentric Bore', capacityUnits: 120, workloadUnits: 50, freeCapacityUnits: 70, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 140, supplyUnitsReq: 120, assignedMembers: ['EMP-111'] },
+        { machineNumber: 4, id: 'M-04', name: 'Robotic Welder 04', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['ARC-9', 'MIG-2'], capabilities: '6-Axis MIG/ARC Structural Welding', capacityUnits: 100, workloadUnits: 70, freeCapacityUnits: 30, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 110, supplyUnitsReq: 120, assignedMembers: ['EMP-102', 'EMP-112'] },
+        { machineNumber: 5, id: 'M-05', name: 'Final QA Assembly 05', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO', 'TORQ-8'], capabilities: 'ISO-9001 Dimensional Inspection', capacityUnits: 100, workloadUnits: 50, freeCapacityUnits: 50, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 155, supplyUnitsReq: 150, assignedMembers: ['EMP-107'] },
+        { machineNumber: 6, id: 'M-06', name: 'CNC Turning Cell 06', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-B2'], capabilities: 'Automated Shaft Turning', capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 80, assignedMembers: ['EMP-113'] },
+        { machineNumber: 7, id: 'M-07', name: 'Stamping Line 07', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400'], capabilities: 'Progressive Sheet Stamping', capacityUnits: 100, workloadUnits: 45, freeCapacityUnits: 55, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 100, supplyUnitsReq: 90, assignedMembers: ['EMP-114'] },
+        { machineNumber: 8, id: 'M-08', name: 'Laser Cutter 08', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['ARC-9'], capabilities: '4kW Fiber Laser Profile Cut', capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-115'] },
+        { machineNumber: 9, id: 'M-09', name: '5-Axis Profiler 09', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'ROTOR-7'], capabilities: 'Impeller & Housing Contouring', capacityUnits: 110, workloadUnits: 30, freeCapacityUnits: 80, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 115, supplyUnitsReq: 100, assignedMembers: ['EMP-116'] },
+        { machineNumber: 10, id: 'M-10', name: 'Automated Riveter 10', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO'], capabilities: 'Servo Blind Rivet Fastening', capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 100, supplyUnitsReq: 95, assignedMembers: ['EMP-117'] },
+        { machineNumber: 11, id: 'M-11', name: 'Induction Heater 11', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-420'], capabilities: 'RF Thermal Shrink Fitting', capacityUnits: 100, workloadUnits: 50, freeCapacityUnits: 50, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 105, supplyUnitsReq: 100, assignedMembers: ['EMP-118'] },
+        { machineNumber: 12, id: 'M-12', name: 'Gear Hobber 12', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-C4'], capabilities: 'Helical Gear Teeth Cutting', capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 85, assignedMembers: ['EMP-119'] },
+        { machineNumber: 13, id: 'M-13', name: 'Plasma Seam Welder 13', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['MIG-2'], capabilities: 'High-Density Plasma Seam Weld', capacityUnits: 100, workloadUnits: 45, freeCapacityUnits: 55, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 85, supplyUnitsReq: 80, assignedMembers: ['EMP-120'] },
+        { machineNumber: 14, id: 'M-14', name: 'Surface Grinder 14', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-B2'], capabilities: 'Sub-Micron Flatness Finish', capacityUnits: 100, workloadUnits: 30, freeCapacityUnits: 70, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 80, supplyUnitsReq: 75, assignedMembers: ['EMP-121'] },
+        { machineNumber: 15, id: 'M-15', name: 'Torque Test Rig 15', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['TORQ-8'], capabilities: 'Load Cell Torque Verification', capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 100, supplyUnitsReq: 90, assignedMembers: ['EMP-104'] },
+        { machineNumber: 16, id: 'M-16', name: 'Rotor Balancing 16', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO', 'TORQ-8'], capabilities: 'Dynamic Two-Plane Balancing', capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-122'] },
+        { machineNumber: 17, id: 'M-17', name: 'Die Forging Unit 17', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400'], capabilities: 'Closed-Die Hot Forging', capacityUnits: 100, workloadUnits: 55, freeCapacityUnits: 45, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 110, supplyUnitsReq: 100, assignedMembers: ['EMP-103'] },
+        { machineNumber: 18, id: 'M-18', name: 'Boring Mill 18', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], capabilities: 'Heavy Frame Deep Boring', capacityUnits: 100, workloadUnits: 25, freeCapacityUnits: 75, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 80, assignedMembers: ['EMP-105'] },
+        { machineNumber: 19, id: 'M-19', name: 'Thermal Cure Chamber 19', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO'], capabilities: 'Programmable Thermal Cure', capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-108'] },
+        { machineNumber: 20, id: 'M-201', name: 'Heavy Rotor CNC 20 (M-201)', sector: 'Sector A — Fabrication', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'ROTOR-7'], capabilities: 'EV Traction Rotor Machining', capacityUnits: 100, workloadUnits: 80, freeCapacityUnits: 20, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-4082', supplyUnitsAvail: 95, supplyUnitsReq: 120, assignedMembers: ['EMP-101', 'EMP-102'] },
+      ]
+    : [
+        { machineNumber: 1, id: 'M-B1', name: 'Aux Lathe B1', sector: 'Aux Sector 1', processType: 'Lathe', tooling: ['TOOL-X'], capabilities: 'Precision Aux Turning', capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: null, supplyUnitsAvail: 60, supplyUnitsReq: 50, assignedMembers: [] },
+      ];
+}
+
 function createInitialFactoryState(factoryCode) {
   const isPrimary = factoryCode === (process.env.FACTORY_CODE || '988573');
   return {
@@ -155,32 +185,16 @@ function createInitialFactoryState(factoryCode) {
             completedQty: 88,
           },
         ],
-    machines: isPrimary
-      ? [
-          { machineNumber: 1, id: 'M-01', name: 'CNC Milling Unit 01', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-B2'], capacityUnits: 100, workloadUnits: 55, freeCapacityUnits: 45, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 110, supplyUnitsReq: 100, assignedMembers: ['EMP-106', 'EMP-109'] },
-          { machineNumber: 2, id: 'M-02', name: 'Hydraulic Press 02', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400', 'DIE-420'], capacityUnits: 100, workloadUnits: 75, freeCapacityUnits: 25, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 125, supplyUnitsReq: 120, assignedMembers: ['EMP-101', 'EMP-110'] },
-          { machineNumber: 3, id: 'M-03', name: 'Precision Lathe 03', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-C4'], capacityUnits: 120, workloadUnits: 50, freeCapacityUnits: 70, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 140, supplyUnitsReq: 120, assignedMembers: ['EMP-111'] },
-          { machineNumber: 4, id: 'M-04', name: 'Robotic Welder 04', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['ARC-9', 'MIG-2'], capacityUnits: 100, workloadUnits: 70, freeCapacityUnits: 30, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 110, supplyUnitsReq: 120, assignedMembers: ['EMP-102', 'EMP-112'] },
-          { machineNumber: 5, id: 'M-05', name: 'Final QA Assembly 05', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO', 'TORQ-8'], capacityUnits: 100, workloadUnits: 50, freeCapacityUnits: 50, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 155, supplyUnitsReq: 150, assignedMembers: ['EMP-107'] },
-          { machineNumber: 6, id: 'M-06', name: 'CNC Turning Cell 06', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'TOOL-B2'], capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 80, assignedMembers: ['EMP-113'] },
-          { machineNumber: 7, id: 'M-07', name: 'Stamping Line 07', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400'], capacityUnits: 100, workloadUnits: 45, freeCapacityUnits: 55, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 100, supplyUnitsReq: 90, assignedMembers: ['EMP-114'] },
-          { machineNumber: 8, id: 'M-08', name: 'Laser Cutter 08', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['ARC-9'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-115'] },
-          { machineNumber: 9, id: 'M-09', name: '5-Axis Profiler 09', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'ROTOR-7'], capacityUnits: 110, workloadUnits: 30, freeCapacityUnits: 80, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 115, supplyUnitsReq: 100, assignedMembers: ['EMP-116'] },
-          { machineNumber: 10, id: 'M-10', name: 'Automated Riveter 10', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 100, supplyUnitsReq: 95, assignedMembers: ['EMP-117'] },
-          { machineNumber: 11, id: 'M-11', name: 'Induction Heater 11', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-420'], capacityUnits: 100, workloadUnits: 50, freeCapacityUnits: 50, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 105, supplyUnitsReq: 100, assignedMembers: ['EMP-118'] },
-          { machineNumber: 12, id: 'M-12', name: 'Gear Hobber 12', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-C4'], capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 85, assignedMembers: ['EMP-119'] },
-          { machineNumber: 13, id: 'M-13', name: 'Plasma Seam Welder 13', sector: 'Sector A — Fabrication', processType: 'Weld-Frame', tooling: ['MIG-2'], capacityUnits: 100, workloadUnits: 45, freeCapacityUnits: 55, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 85, supplyUnitsReq: 80, assignedMembers: ['EMP-120'] },
-          { machineNumber: 14, id: 'M-14', name: 'Surface Grinder 14', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-B2'], capacityUnits: 100, workloadUnits: 30, freeCapacityUnits: 70, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1002', supplyUnitsAvail: 80, supplyUnitsReq: 75, assignedMembers: ['EMP-121'] },
-          { machineNumber: 15, id: 'M-15', name: 'Torque Test Rig 15', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['TORQ-8'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 100, supplyUnitsReq: 90, assignedMembers: ['EMP-104'] },
-          { machineNumber: 16, id: 'M-16', name: 'Rotor Balancing 16', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO', 'TORQ-8'], capacityUnits: 100, workloadUnits: 35, freeCapacityUnits: 65, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-1005', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-122'] },
-          { machineNumber: 17, id: 'M-17', name: 'Die Forging Unit 17', sector: 'Sector A — Fabrication', processType: 'Press-Form', tooling: ['DIE-400'], capacityUnits: 100, workloadUnits: 55, freeCapacityUnits: 45, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1003', supplyUnitsAvail: 110, supplyUnitsReq: 100, assignedMembers: ['EMP-103'] },
-          { machineNumber: 18, id: 'M-18', name: 'Boring Mill 18', sector: 'Sector B — Precision CNC', processType: 'CNC-5Axis', tooling: ['TOOL-A1'], capacityUnits: 100, workloadUnits: 25, freeCapacityUnits: 75, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: 'ORD-1001', supplyUnitsAvail: 90, supplyUnitsReq: 80, assignedMembers: ['EMP-105'] },
-          { machineNumber: 19, id: 'M-19', name: 'Thermal Cure Chamber 19', sector: 'Sector C — Assembly & QA', processType: 'Assembly-QA', tooling: ['CAL-PRO'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Medium', known: true, assignedOrderId: 'ORD-1004', supplyUnitsAvail: 95, supplyUnitsReq: 90, assignedMembers: ['EMP-108'] },
-          { machineNumber: 20, id: 'M-201', name: 'Heavy Rotor CNC 20 (M-201)', sector: 'Sector A — Fabrication', processType: 'CNC-5Axis', tooling: ['TOOL-A1', 'ROTOR-7'], capacityUnits: 100, workloadUnits: 80, freeCapacityUnits: 20, operationalStatus: 'Online', criticality: 'High', known: true, assignedOrderId: 'ORD-4082', supplyUnitsAvail: 95, supplyUnitsReq: 120, assignedMembers: ['EMP-101', 'EMP-102'] },
-        ]
-      : [
-          { machineNumber: 1, id: 'M-B1', name: 'Aux Lathe B1', sector: 'Aux Sector 1', processType: 'Lathe', tooling: ['TOOL-X'], capacityUnits: 100, workloadUnits: 40, freeCapacityUnits: 60, operationalStatus: 'Online', criticality: 'Low', known: true, assignedOrderId: null, supplyUnitsAvail: 60, supplyUnitsReq: 50, assignedMembers: [] },
-        ],
+    machines: getDefaultDemoMachines(factoryCode),
+    fleetMeta: {
+      isCustom: false,
+      modeLabel: 'Default Demo Data — Sample Fleet',
+      filename: null,
+      machineCount: isPrimary ? 20 : 1,
+      uploadedAt: null,
+      uploadedBy: null,
+    },
+    companyIntegrations: [],
     orders: isPrimary
       ? [
           { orderId: 'ORD-1001', productName: 'EV Stator Housing Batch', customerId: 'CUST-01', sector: 'Sector B — Precision CNC', machineId: 'M-01', unitValueUsd: 620 },
@@ -786,6 +800,17 @@ class StorageManager {
     }
     if (!Array.isArray(state.roleNotifications)) state.roleNotifications = [];
     if (!Array.isArray(state.workerDispatches)) state.workerDispatches = [];
+    if (!Array.isArray(state.companyIntegrations)) state.companyIntegrations = [];
+    if (!state.fleetMeta) {
+      state.fleetMeta = {
+        isCustom: false,
+        modeLabel: 'Default Demo Data — Sample Fleet',
+        filename: null,
+        machineCount: (state.machines || []).length,
+        uploadedAt: null,
+        uploadedBy: null,
+      };
+    }
     if (!state.liveDemandRate) {
       state.liveDemandRate = state.tataLiveDemand || createInitialFactoryState(factoryCode).liveDemandRate;
       delete state.tataLiveDemand;
@@ -852,6 +877,7 @@ class StorageManager {
 module.exports = {
   StorageManager,
   DEMO_SPECIALIST_WORKERS,
+  getDefaultDemoMachines,
   hashPassword,
   verifyPassword,
   createInitialFactoryState,

@@ -334,9 +334,138 @@ function serializeValidatedCsv(records) {
   return [header, ...rows].join('\n');
 }
 
+const MACHINE_FLEET_TEMPLATE = [
+  'Machine ID,Machine Name,Type/Category,Sector,Capacity/Load,Status,Assigned Workers,Capabilities',
+  'M-101,5-Axis Impeller Mill A1,CNC-5Axis,Sector B — Precision CNC,120/75,Online,"EMP-106, EMP-109","5-Axis Milling, Titanium Alloy, Sub-Micron Finish"',
+  'M-102,Servo Stamping Press B2,Press-Form,Sector A — Fabrication,150/90,Online,"EMP-101, EMP-110","600T Deep Draw, Sheet Stamping, Die Auto-Change"',
+  'M-103,Robotic Plasma Cell C3,Weld-Frame,Sector A — Fabrication,100/60,Online,"EMP-120, EMP-112","MIG/Plasma Seam Weld, Structural Frame Assembly"',
+  'M-104,Automated CMM Tester D4,Assembly-QA,Sector C — Assembly & QA,100/45,Online,"EMP-107","ISO-9001 Calibration, Torque & Laser Scan"',
+].join('\n');
+
+function parseCapacityAndLoad(rawCap, rawLoad) {
+  const s = String(rawCap ?? '').trim();
+  const ratio = s.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (ratio) {
+    const first = Number(ratio[1]);
+    const second = Number(ratio[2]);
+    // Supports either Capacity/Load (e.g. 120/75 -> cap 120, load 75) or Load/Capacity (e.g. 60/100 -> cap 100, load 60)
+    const cap = Math.max(10, Math.round(Math.max(first, second)));
+    const load = Math.max(0, Math.round(Math.min(first, second)));
+    return { capacityUnits: cap, workloadUnits: Math.min(cap, load) };
+  }
+  const numCap = Number(s.replace(/[^\d.]/g, ''));
+  const cap = Number.isFinite(numCap) && numCap > 0 ? Math.round(numCap) : 100;
+  const numLoad = Number(String(rawLoad ?? '').replace(/[^\d.]/g, ''));
+  const load = Number.isFinite(numLoad) && numLoad >= 0 ? Math.min(cap, Math.round(numLoad)) : Math.round(cap * 0.45);
+  return { capacityUnits: cap, workloadUnits: load };
+}
+
+function normalizeMachineFleetEntry(rawObj, index) {
+  const getField = (keys) => {
+    for (const k of Object.keys(rawObj || {})) {
+      const normK = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (keys.includes(normK)) return rawObj[k];
+    }
+    return undefined;
+  };
+
+  const num = index + 1;
+  const rawId = String(getField(['machineid', 'id', 'code', 'machineno']) ?? '').trim();
+  const id = rawId || `M-${String(num).padStart(2, '0')}`;
+  const rawName = String(getField(['machinename', 'name', 'title', 'label']) ?? '').trim();
+  const name = rawName || `Custom Machine ${num}`;
+  const processType = String(getField(['typecategory', 'category', 'type', 'processtype']) ?? 'CNC-5Axis').trim() || 'CNC-5Axis';
+  const sector = String(getField(['sector', 'department', 'zone', 'line', 'location']) ?? 'Sector A — Custom Line').trim() || 'Sector A — Custom Line';
+  const rawCap = getField(['capacityload', 'capacity', 'load', 'maxcapacity']);
+  const rawLoad = getField(['currentload', 'workload', 'workloadunits']);
+  const { capacityUnits, workloadUnits } = parseCapacityAndLoad(rawCap, rawLoad);
+  const rawStatus = String(getField(['status', 'operationalstatus', 'state']) ?? 'Online').trim();
+  const operationalStatus = rawStatus || 'Online';
+
+  const rawWorkers = getField(['assignedworkers', 'workers', 'assignedmembers', 'crew', 'operators']);
+  const assignedMembers = Array.isArray(rawWorkers)
+    ? rawWorkers.map((x) => String(x || '').trim()).filter(Boolean)
+    : String(rawWorkers ?? '').split(/[;|,]/).map((s) => s.trim()).filter(Boolean);
+
+  const rawCaps = getField(['capabilities', 'skills', 'tooling', 'specs']);
+  const capText = Array.isArray(rawCaps)
+    ? rawCaps.map((x) => String(x || '').trim()).filter(Boolean).join(', ')
+    : String(rawCaps ?? '').trim();
+  const tooling = capText ? capText.split(/[;|,]/).map((s) => s.trim()).filter(Boolean).slice(0, 6) : [processType];
+
+  return {
+    machineNumber: num,
+    id,
+    name,
+    sector,
+    processType,
+    tooling,
+    capabilities: capText || `${processType} Standard Operations`,
+    capacityUnits,
+    workloadUnits,
+    freeCapacityUnits: Math.max(0, capacityUnits - workloadUnits),
+    operationalStatus,
+    criticality: 'Medium',
+    known: true,
+    assignedOrderId: null,
+    supplyUnitsAvail: 100,
+    supplyUnitsReq: 90,
+    assignedMembers,
+  };
+}
+
+function parseMachineFleetFile(rawText, filename = 'custom_fleet.csv') {
+  const clean = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!clean) {
+    return { ok: false, error: 'Uploaded file is empty. Provide a valid .csv or .json machine fleet file.', machines: [] };
+  }
+
+  const looksJson = clean.startsWith('[') || clean.startsWith('{') || /\.json$/i.test(filename);
+  if (looksJson) {
+    try {
+      const parsed = JSON.parse(clean);
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.machines) ? parsed.machines : null;
+      if (!list || !list.length) {
+        return { ok: false, error: 'JSON must be a non-empty array of machine objects (or { "machines": [...] }).', machines: [] };
+      }
+      const machines = list.map((item, idx) => normalizeMachineFleetEntry(item || {}, idx));
+      return { ok: true, format: 'json', machines };
+    } catch (err) {
+      return { ok: false, error: `Invalid JSON fleet file: ${err.message}`, machines: [] };
+    }
+  }
+
+  const rawLines = clean.split(/\r?\n/).filter((l) => l.trim() !== '');
+  if (rawLines.length < 2) {
+    return { ok: false, error: 'CSV fleet file must include a header row and at least 1 machine row.', machines: [] };
+  }
+
+  const headers = splitCsvLine(rawLines[0]);
+  if (!headers.length) {
+    return { ok: false, error: 'CSV header row could not be parsed.', machines: [] };
+  }
+
+  const machines = [];
+  for (let i = 1; i < rawLines.length; i++) {
+    const cells = splitCsvLine(rawLines[i]);
+    if (!cells.some((c) => c.trim() !== '')) continue;
+    const rowObj = {};
+    headers.forEach((h, idx) => { rowObj[h] = cells[idx] ?? ''; });
+    machines.push(normalizeMachineFleetEntry(rowObj, machines.length));
+  }
+
+  if (!machines.length) {
+    return { ok: false, error: 'No non-empty machine rows found in CSV file.', machines: [] };
+  }
+
+  return { ok: true, format: 'csv', machines };
+}
+
 module.exports = {
   CSV_TEMPLATE,
+  MACHINE_FLEET_TEMPLATE,
   KNOWN_MACHINES,
   parseCsvDataset,
   serializeValidatedCsv,
+  parseMachineFleetFile,
 };

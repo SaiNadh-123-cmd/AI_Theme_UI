@@ -420,6 +420,53 @@
     </div>
   </aside>
 
+  <!-- COMPANY REAL-TIME INVENTORY & MACHINE CAPABILITIES MODAL -->
+  <div id="company-onboarding-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75" role="dialog" aria-modal="true" aria-labelledby="onb-modal-title">
+    <div class="glass-panel rounded-2xl p-6 w-full max-w-lg border accent-border shadow-2xl space-y-4">
+      <div class="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+        <div>
+          <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">LIVE PLANT INTEGRATION</div>
+          <h3 id="onb-modal-title" class="font-display text-lg font-medium text-white">Submit Company &amp; Machine Capabilities</h3>
+        </div>
+        <button type="button" onclick="closeCompanyOnboardingModal()" class="w-8 h-8 rounded-full border border-white/15 flex items-center justify-center text-[#CBD5E1] hover:text-white">&times;</button>
+      </div>
+      <form onsubmit="submitCompanyOnboarding(event)" class="space-y-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="onb-company" class="block font-mono text-[10px] uppercase text-[#CBD5E1] mb-1">Company Name</label>
+            <input id="onb-company" type="text" required placeholder="e.g. Apex Precision Mfg" class="fg-input w-full rounded-xl px-3 py-2" />
+          </div>
+          <div>
+            <label for="onb-industry" class="block font-mono text-[10px] uppercase text-[#CBD5E1] mb-1">Industry / Facility Type</label>
+            <input id="onb-industry" type="text" required placeholder="e.g. Automotive Tier-1 CNC Plant" class="fg-input w-full rounded-xl px-3 py-2" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="onb-count" class="block font-mono text-[10px] uppercase text-[#CBD5E1] mb-1">Number of Machines</label>
+            <input id="onb-count" type="number" min="1" max="5000" required value="20" class="fg-input w-full rounded-xl px-3 py-2 font-mono" />
+          </div>
+          <div>
+            <label for="onb-email" class="block font-mono text-[10px] uppercase text-[#CBD5E1] mb-1">Contact Email</label>
+            <input id="onb-email" type="email" required placeholder="ops@company.com" class="fg-input w-full rounded-xl px-3 py-2" />
+          </div>
+        </div>
+        <div>
+          <label for="onb-capabilities" class="block font-mono text-[10px] uppercase text-[#CBD5E1] mb-1">Machine Capabilities Summary</label>
+          <textarea id="onb-capabilities" rows="2" required placeholder="e.g. 5-Axis CNC milling, robotic MIG welding, 400T hydraulic stamping, automated QA CMM..." class="fg-input w-full rounded-xl px-3 py-2"></textarea>
+        </div>
+        <div>
+          <label for="onb-api-link" class="block font-mono text-[10px] uppercase text-[#CBD5E1] mb-1">Inventory / Telemetry API or Sheet Link</label>
+          <input id="onb-api-link" type="text" placeholder="https://erp.company.com/api/telemetry or Google Sheet URL" class="fg-input w-full rounded-xl px-3 py-2 font-mono" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+          <button type="button" onclick="closeCompanyOnboardingModal()" class="px-4 py-2 rounded-xl glass-panel font-mono text-xs text-[#CBD5E1] hover:text-white">Cancel</button>
+          <button id="onb-submit-btn" type="submit" class="px-5 py-2 rounded-xl bg-ivory text-obsidian font-mono text-xs font-semibold hover:bg-white">Submit Real-Time Plant Data</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   </div><!-- /#fg-foreground-shell -->
 
   <script>
@@ -1049,6 +1096,61 @@
       applyDashboardLanguage(uiState.language);
     }
 
+    function renderFleetStatusBadge() {
+      const fm = appState?.fleetMeta || { isCustom: false, modeLabel: 'Default Demo Data — Sample Fleet' };
+      const count = (appState?.machines || []).length;
+      if (fm.isCustom) {
+        return `<span id="fleet-mode-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-mono text-[10px] font-semibold">Custom Company Fleet Active • ${esc(fm.filename || 'custom')} (${count})</span>`;
+      }
+      return `<span id="fleet-mode-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-amber-500/20 border-amber-400/45 text-amber-200 font-mono text-[10px] font-semibold">Default Demo Data — Sample Fleet</span>`;
+    }
+
+    function renderFleetManagementSection(idSuffix = 'ov') {
+      const fm = appState?.fleetMeta || { isCustom: false, modeLabel: 'Default Demo Data — Sample Fleet' };
+      const integrations = appState?.companyIntegrations || [];
+      const latestInt = integrations[0] || null;
+      return `
+        <div id="custom-fleet-integration-${idSuffix}" class="glass-panel rounded-2xl p-5 space-y-4 border accent-border">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">UPLOAD YOUR COMPANY'S MACHINES DATA</span>
+                ${renderFleetStatusBadge()}
+              </div>
+              <h2 class="font-display text-lg font-medium text-white">Upload Your Company's Machines Data (CSV / JSON)</h2>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="downloadCustomFleetTemplate('csv')" class="px-3 py-1.5 rounded-xl glass-panel border border-white/15 font-mono text-[10px] text-[#E2E8F0] hover:text-white">Download Sample Template</button>
+              <button id="btn-reset-demo-fleet-${idSuffix}" type="button" onclick="resetToDefaultFleet()" class="px-3 py-1.5 rounded-xl ${fm.isCustom ? 'bg-amber-500/20 border border-amber-400/50 text-amber-200' : 'glass-panel text-[#CBD5E1]'} font-mono text-[10px] font-semibold">Reset to Default Demo Fleet</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div class="lg:col-span-7 space-y-1.5">
+              <p class="text-xs text-[#CBD5E1]">Upload a <code>.csv</code> or <code>.json</code> file containing your plant's actual machines (<code>Machine ID</code>, <code>Machine Name</code>, <code>Type/Category</code>, <code>Capacity/Load</code>, <code>Status</code>, <code>Assigned Workers</code>, <code>Capabilities</code>). Uploading immediately replaces the active fleet across Manager Overview, Machine-to-Worker cards, Machines telemetry, and AI Ops Chatbot.</p>
+            </div>
+            <div class="lg:col-span-5 flex flex-wrap items-center justify-end gap-2">
+              <label for="custom-fleet-file-${idSuffix}" class="cursor-pointer px-4 py-2.5 rounded-xl bg-ivory text-obsidian font-mono text-xs font-semibold hover:bg-white">Upload Machines CSV / JSON</label>
+              <input id="custom-fleet-file-${idSuffix}" type="file" accept=".csv,.json,text/csv,application/json" onchange="handleCustomFleetFileUpload(event)" class="hidden" />
+            </div>
+          </div>
+
+          <!-- Below-the-Upload Real-Time Submission & Onboarding Callout -->
+          <div class="rounded-xl bg-[#040712]/80 border border-sky-400/35 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div class="space-y-1">
+              <div class="font-display text-sm sm:text-base font-semibold text-white">Manage Your Real-Time Factory Inventory &amp; Telemetry</div>
+              <p class="text-xs text-[#CBD5E1] max-w-2xl">Submit your real-time machines, machine capabilities, and company data so FactoryGuard AI can predict your company's inventory and manage plant operations continuously.</p>
+              ${
+                latestInt
+                  ? `<div id="onboarding-confirmed-badge-${idSuffix}" class="inline-flex flex-wrap items-center gap-2 mt-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/45 font-mono text-[10px] text-emerald-200 font-semibold">Confirmed (${esc(latestInt.integrationId)}): ${esc(latestInt.companyName)} • ${latestInt.numberOfMachines} machines (${esc(latestInt.industryType)}) • ${esc(latestInt.status)}</div>`
+                  : ''
+              }
+            </div>
+            <button id="btn-open-onboarding-modal-${idSuffix}" type="button" onclick="openCompanyOnboardingModal()" class="shrink-0 px-4 py-2.5 rounded-xl accent-soft-bg border accent-border font-mono text-xs font-semibold text-white hover:bg-sky-500/25">Submit Company &amp; Machine Capabilities &rarr;</button>
+          </div>
+        </div>`;
+    }
+
     // 1. EXECUTIVE OVERVIEW (Clear Workforce Counts + Machine-Worker Map 1..20+ + Current & AI Live Demand + AI Auto-Decisions)
     function renderOverview() {
       const ev = appState.evaluation;
@@ -1122,7 +1224,7 @@
           <div class="lg:border-l lg:border-white/10 lg:pl-5">
             <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">02 // MACHINES (#1 – #${appState.machines.length})</div>
             <div class="telemetry-value font-display text-2xl sm:text-3xl font-medium mt-1">${onlineMachines} <span class="font-mono text-xs text-emerald-300">/ ${appState.machines.length} ONLINE</span></div>
-            <div class="telemetry-caption text-xs">${criticals} Critical Alerts • ${aiManaged} AI Pending Verify</div>
+            <div class="telemetry-caption text-xs">${appState.fleetMeta?.isCustom ? '<span class="text-emerald-300 font-semibold">Custom Company Fleet Active</span>' : '<span class="text-amber-200 font-semibold">Default Demo Data — Sample Fleet</span>'} • ${criticals} Critical Alerts</div>
           </div>
           <div class="lg:border-l lg:border-white/10 lg:pl-5">
             <div class="telemetry-label font-mono text-[10px] tracking-[0.16em] uppercase">03 // CURRENT &amp; AI LIVE DEMAND</div>
@@ -1136,29 +1238,35 @@
           </div>
         </div>
 
-        <!-- Clear Machine-by-Machine Worker Assignment Matrix (#1 to #20+) right on Manager Overview -->
+        <!-- Clear Machine-by-Machine Worker Assignment Matrix (#1 to #${appState.machines.length}) right on Manager Overview -->
         <div class="glass-panel rounded-2xl p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-            <div>
-              <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">MACHINE-TO-WORKER ASSIGNMENT OVERVIEW (#1 TO #${appState.machines.length})</div>
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">MACHINE-TO-WORKER ASSIGNMENT OVERVIEW (#1 TO #${appState.machines.length})</span>
+                ${renderFleetStatusBadge()}
+              </div>
               <h2 class="font-display text-lg font-medium text-white">Workers Assigned Per Machine &amp; Shift Load</h2>
             </div>
             <span class="font-mono text-xs text-[#CBD5E1]">New tech additions auto-numbered #${appState.machines.length + 1}+</span>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5">
             ${(wo.machineWorkerMap || []).map((m) => `
-              <div onclick="selectedMachineForChart='${esc(m.id)}'; switchModule('telemetry');" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${m.operationalStatus === 'Online' ? 'border-slate-400/20 hover:border-white/35' : /offline|maintenance/i.test(m.operationalStatus) ? 'border-rose-500/70 bg-rose-950/25' : 'border-amber-400/50'} p-3 text-xs space-y-1 transition-all">
+              <div onclick="selectedMachineForChart='${esc(m.id)}'; switchModule('telemetry');" class="cursor-pointer rounded-xl bg-[#040712]/75 border ${m.operationalStatus === 'Online' ? 'border-slate-400/20 hover:border-white/35' : /offline|maintenance/i.test(m.operationalStatus) ? 'border-rose-500/70 bg-rose-950/25' : 'border-amber-400/50'} p-3 text-xs space-y-1">
                 <div class="flex items-center justify-between font-mono">
                   <span class="accent-text font-bold">#${m.machineNumber} (${esc(m.id)})</span>
                   <span class="px-1.5 py-0.5 rounded bg-white/10 text-white text-[10px] font-semibold">${m.assignedWorkerCount} workers</span>
                 </div>
                 <div class="font-semibold text-white truncate" title="${esc(m.name)}">${esc(m.name)}</div>
+                ${m.capabilities ? `<div class="font-mono text-[9px] text-cyan-300 truncate" title="${esc(m.capabilities)}">${esc(m.capabilities)}</div>` : ''}
                 <div class="font-mono text-[10px] text-emerald-300 truncate">${esc((m.assignedMembers || []).join(', ') || 'Needs Crew')}</div>
                 <div class="flex justify-between font-mono text-[10px] text-[#CBD5E1]"><span>${m.workloadUnits}/${m.capacityUnits}u</span><span class="${m.operationalStatus === 'Online' ? 'text-emerald-300' : /offline|maintenance/i.test(m.operationalStatus) ? 'text-rose-300 font-semibold' : 'text-amber-300'} truncate max-w-[110px]">${esc(m.operationalStatus)}</span></div>
               </div>
             `).join('')}
           </div>
         </div>
+
+        ${appState.user.role === 'manager' || appState.user.role === 'supervisor' ? renderFleetManagementSection('ov') : ''}
 
         <!-- Manager Notifications & Worker-Reported Machine Incident SLA Queue -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -1654,13 +1762,18 @@
           </div>
         </div>
 
+        ${appState.user.role === 'manager' || appState.user.role === 'supervisor' ? renderFleetManagementSection('mach') : ''}
+
         <div class="glass-panel rounded-2xl p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-            <div>
-              <div class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">NUMBERED PRODUCTION FLEET (#1 – #${machines.length})</div>
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[10px] tracking-[0.16em] uppercase accent-text font-semibold">NUMBERED PRODUCTION FLEET (#1 – #${machines.length})</span>
+                ${renderFleetStatusBadge()}
+              </div>
               <h1 class="font-display text-xl font-medium text-white">Assigned Members, Live Workload, Thermal Graphs &amp; Supply</h1>
             </div>
-            <span class="font-mono text-xs text-white">${machines.length} Machines Configured (Next Tech Unit: #${machines.length + 1})</span>
+            <span class="font-mono text-xs text-white">${machines.length} Machines Configured (Next Unit: #${machines.length + 1})</span>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1683,6 +1796,7 @@
                     <span class="px-2 py-0.5 rounded-full border font-mono text-[9px] shrink-0 ${badgeClass(m.operationalStatus)}">${esc(m.operationalStatus)}</span>
                   </div>
                   <div class="text-[11px] text-[#CBD5E1] truncate">${esc(m.sector)} • ${esc(m.processType)}</div>
+                  ${m.capabilities ? `<div class="font-mono text-[9px] text-cyan-300 truncate" title="${esc(m.capabilities)}">Capabilities: ${esc(m.capabilities)}</div>` : ''}
                   <div class="space-y-1">
                     <div class="flex justify-between font-mono text-[10px] text-[#CBD5E1]"><span>Workload</span><span>${m.workloadUnits}/${m.capacityUnits}u (${loadPct}%)</span></div>
                     <div class="w-full h-1.5 bg-white/10 rounded-full overflow-hidden"><div class="h-full accent-bg" style="width:${loadPct}%"></div></div>
@@ -3144,6 +3258,86 @@
         showToast(`Reassigned ${res.dispatch.dispatchId} to ${res.dispatch.assignedWorkerName} (${res.dispatch.assignedWorkerId}).`);
       } catch (err) {
         showToast(err.message, true);
+      }
+    }
+
+    async function handleCustomFleetFileUpload(e) {
+      const file = e?.target?.files?.[0];
+      if (!file) return;
+      try {
+        const rawText = await file.text();
+        const res = await api('/api/fleet/upload', {
+          method: 'POST',
+          body: JSON.stringify({ rawText, filename: file.name }),
+        });
+        Object.keys(machineTempStreams).forEach((k) => delete machineTempStreams[k]);
+        if (res.machines && res.machines[0]) selectedMachineForChart = res.machines[0].id;
+        await refreshState();
+        notifyRealtimeTabs();
+        showToast(`Custom Company Fleet Active: ${res.machinesCount} machines loaded from ${file.name}.`);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        e.target.value = '';
+      }
+    }
+
+    function downloadCustomFleetTemplate(fmt = 'csv') {
+      window.location.href = `/api/fleet/template?format=${encodeURIComponent(fmt)}`;
+    }
+
+    async function resetToDefaultFleet() {
+      try {
+        const res = await api('/api/fleet/reset', { method: 'POST' });
+        Object.keys(machineTempStreams).forEach((k) => delete machineTempStreams[k]);
+        selectedMachineForChart = 'M-201';
+        await refreshState();
+        notifyRealtimeTabs();
+        showToast(`Restored Default Demo Data — Sample Fleet (${res.machinesCount} machines).`);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    function openCompanyOnboardingModal() {
+      const modal = document.getElementById('company-onboarding-modal');
+      const countEl = document.getElementById('onb-count');
+      const emailEl = document.getElementById('onb-email');
+      if (countEl && appState?.machines) countEl.value = String(appState.machines.length);
+      if (emailEl && !emailEl.value && appState?.user?.email) emailEl.value = appState.user.email;
+      if (modal) modal.classList.remove('hidden');
+    }
+
+    function closeCompanyOnboardingModal() {
+      const modal = document.getElementById('company-onboarding-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    async function submitCompanyOnboarding(e) {
+      e.preventDefault();
+      const btn = document.getElementById('onb-submit-btn');
+      try {
+        if (btn) btn.disabled = true;
+        const payload = {
+          companyName: document.getElementById('onb-company').value.trim(),
+          industryType: document.getElementById('onb-industry').value.trim(),
+          numberOfMachines: Number(document.getElementById('onb-count').value || 1),
+          capabilitiesSummary: document.getElementById('onb-capabilities').value.trim(),
+          telemetryApiLink: document.getElementById('onb-api-link').value.trim(),
+          contactEmail: document.getElementById('onb-email').value.trim(),
+        };
+        const res = await api('/api/integrations/submit', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        closeCompanyOnboardingModal();
+        await refreshState();
+        notifyRealtimeTabs();
+        showToast(`Submitted ${res.integration.companyName} (${res.integration.numberOfMachines} machines) for continuous AI inventory management.`);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
     async function saveThresholds(e) { e.preventDefault(); try { const r = await api('/api/thresholds', { method: 'PUT', body: JSON.stringify({ tempWarningC: Number(document.getElementById('th-tw').value), tempCriticalC: Number(document.getElementById('th-tc').value), vibWarningMmS: Number(document.getElementById('th-vw').value), vibCriticalMmS: Number(document.getElementById('th-vc').value), defectWarnPct: Number(document.getElementById('th-dw').value), criticalCutoff: Number(document.getElementById('th-cc').value), highCutoff: Number(document.getElementById('th-hc').value) }) }); await refreshState(); showToast(`Saved (${r.changes.length} risk changes).`); } catch (e) { showToast(e.message, true); } }

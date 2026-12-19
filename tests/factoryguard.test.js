@@ -834,3 +834,132 @@ test('13. Zero TCS/Tata Branding, Static Layer Isolation, and Role Broadcast to 
   assert.equal(accElec.body.dispatch.status, 'Accepted / In Progress');
   assert.equal(accElec.body.dispatch.assignedWorkerId, 'EMP-916');
 });
+
+test('14. Custom Machine Fleet Upload (CSV & JSON), Real-Time Replacement, Company Onboarding Submission & Demo Reset', async () => {
+  const mIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'manager', factoryCode: '988573', email: 'lead.mgr@ai-plant.io', password: 'mgrpassword' }),
+  });
+  const mgrCookie = mIn.headers.get('set-cookie').split(';')[0];
+
+  const supIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'supervisor', factoryCode: '988573', identifier: 'sup.floor@ai-plant.io', password: 'suppassword' }),
+  });
+  const supCookie = supIn.headers.get('set-cookie').split(';')[0];
+
+  const wIn = await httpJson('/api/auth/signin', {
+    method: 'POST',
+    body: JSON.stringify({ role: 'worker', employeeId: 'EMP-101', password: 'worker101' }),
+  });
+  const workerCookie = wIn.headers.get('set-cookie').split(';')[0];
+
+  // 1. Default Demo Data indicator initially active & UI hooks present
+  const stDefault = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(stDefault.body.fleetMeta.isCustom, false);
+  assert.equal(stDefault.body.fleetMeta.modeLabel, 'Default Demo Data — Sample Fleet');
+
+  const dashHtml = await fetch(`${baseUrl}/`, { headers: { Cookie: mgrCookie } }).then((r) => r.text());
+  assert.ok(dashHtml.includes('Default Demo Data — Sample Fleet'));
+  assert.ok(dashHtml.includes("Upload Your Company's Machines Data"));
+  assert.ok(dashHtml.includes('Submit Company &amp; Machine Capabilities'));
+  assert.ok(dashHtml.includes('id="company-onboarding-modal"'));
+
+  // 2. Sample Template download works
+  const tplRes = await fetch(`${baseUrl}/api/fleet/template`, { headers: { Cookie: mgrCookie } });
+  assert.equal(tplRes.status, 200);
+  const tplCsv = await tplRes.text();
+  assert.ok(tplCsv.includes('Machine ID,Machine Name,Type/Category'));
+
+  // 3. Invalid/empty upload rejected without breaking active fleet
+  const badUpload = await httpJson('/api/fleet/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ rawText: '   ', filename: 'empty.csv' }),
+  });
+  assert.equal(badUpload.status, 400);
+
+  // 4. Upload custom 4-machine CSV -> replaces fleet immediately across Manager & Worker & AI Chatbot
+  const customCsv = [
+    'Machine ID,Machine Name,Type/Category,Sector,Capacity/Load,Status,Assigned Workers,Capabilities',
+    'CU-01,Aero 5-Axis Mill,CNC-5Axis,Line 1,140/60,Online,"EMP-106, EMP-109","Titanium Profiling"',
+    'CU-02,Hydraulic Press 600T,Press-Form,Line 2,120/80,Online,"EMP-101","Deep Draw Forming"',
+    'CU-03,Laser Seam Cell,Weld-Frame,Line 2,100/45,Online,"EMP-120","Fiber Laser Weld"',
+    'CU-04,CMM Quality Bench,Assembly-QA,Line 3,90/30,Online,"EMP-107","ISO Scan"',
+  ].join('\n');
+
+  const csvUp = await httpJson('/api/fleet/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({ rawText: customCsv, filename: 'apex_machines.csv' }),
+  });
+  assert.equal(csvUp.status, 200);
+  assert.equal(csvUp.body.machinesCount, 4);
+  assert.equal(csvUp.body.fleetMeta.isCustom, true);
+  assert.equal(csvUp.body.fleetMeta.modeLabel, 'Custom Company Fleet Active');
+
+  const stCustomMgr = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.equal(stCustomMgr.body.machines.length, 4);
+  assert.equal(stCustomMgr.body.workforceOverview.machineWorkerMap.length, 4);
+  assert.equal(stCustomMgr.body.workforceOverview.machineWorkerMap[1].id, 'CU-02');
+  assert.equal(stCustomMgr.body.workforceOverview.machineWorkerMap[1].capabilities, 'Deep Draw Forming');
+
+  const stCustomWorker = await httpJson('/api/state', { headers: { Cookie: workerCookie } });
+  assert.equal(stCustomWorker.body.workerView.machines.length, 4);
+  assert.equal(stCustomWorker.body.workerView.fleetMeta.modeLabel, 'Custom Company Fleet Active');
+
+  // Chatbot acts against the newly uploaded custom machines (#2 -> CU-02)
+  const chatCustom = await httpJson('/api/supervisor/chat', {
+    method: 'POST',
+    headers: { Cookie: supCookie },
+    body: JSON.stringify({ message: 'Machine 2 has a fabrication frame issue' }),
+  });
+  assert.equal(chatCustom.status, 201);
+  assert.equal(chatCustom.body.queryRecord.failedMachines[0].id, 'CU-02');
+
+  // 5. Upload custom 2-machine JSON
+  const jsonUp = await httpJson('/api/fleet/upload', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({
+      filename: 'compact_plant.json',
+      rawText: JSON.stringify([
+        { 'Machine ID': 'JN-10', 'Machine Name': 'JSON Lathe Alpha', 'Type/Category': 'CNC-5Axis', 'Capacity/Load': '100/40', Status: 'Online', 'Assigned Workers': 'EMP-106', Capabilities: 'Precision Turning' },
+        { 'Machine ID': 'JN-20', 'Machine Name': 'JSON Tester Beta', 'Type/Category': 'Assembly-QA', 'Capacity/Load': '80/20', Status: 'Online', 'Assigned Workers': 'EMP-107', Capabilities: 'Calibration' },
+      ]),
+    }),
+  });
+  assert.equal(jsonUp.status, 200);
+  assert.equal(jsonUp.body.machinesCount, 2);
+
+  // 6. Submit Real-Time Company & Machine Capabilities Onboarding Integration
+  const onbRes = await httpJson('/api/integrations/submit', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+    body: JSON.stringify({
+      companyName: 'Meridian Aero Components',
+      industryType: 'Aerospace Precision Manufacturing',
+      numberOfMachines: 24,
+      capabilitiesSummary: '5-Axis CNC, EDM Wire Cut, Vacuum Heat Treat',
+      telemetryApiLink: 'https://erp.meridian.example/api/machines',
+      contactEmail: 'ops@meridian.example',
+    }),
+  });
+  assert.equal(onbRes.status, 201);
+  assert.equal(onbRes.body.integration.companyName, 'Meridian Aero Components');
+
+  const stAfterOnb = await httpJson('/api/state', { headers: { Cookie: mgrCookie } });
+  assert.ok(stAfterOnb.body.companyIntegrations.some((i) => i.companyName === 'Meridian Aero Components'));
+  const stWorkerOnb = await httpJson('/api/state', { headers: { Cookie: workerCookie } });
+  assert.equal(stWorkerOnb.body.companyIntegrations, undefined);
+
+  // 7. Reset to Default Demo Fleet restores all 20 default machines & badge
+  const rstRes = await httpJson('/api/fleet/reset', {
+    method: 'POST',
+    headers: { Cookie: mgrCookie },
+  });
+  assert.equal(rstRes.status, 200);
+  assert.equal(rstRes.body.machinesCount, 20);
+  assert.equal(rstRes.body.fleetMeta.isCustom, false);
+  assert.equal(rstRes.body.fleetMeta.modeLabel, 'Default Demo Data — Sample Fleet');
+});

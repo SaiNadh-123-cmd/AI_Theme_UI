@@ -2,8 +2,8 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { StorageManager, verifyPassword, DEMO_SPECIALIST_WORKERS } = require('./store');
-const { CSV_TEMPLATE, parseCsvDataset, serializeValidatedCsv } = require('./engines/csvParser');
+const { StorageManager, verifyPassword, DEMO_SPECIALIST_WORKERS, getDefaultDemoMachines } = require('./store');
+const { CSV_TEMPLATE, MACHINE_FLEET_TEMPLATE, parseCsvDataset, serializeValidatedCsv, parseMachineFleetFile } = require('./engines/csvParser');
 const { DEFAULT_THRESHOLDS, evaluateRisks, buildRecoveryPlan } = require('./engines/riskEngine');
 const { generateExplanation, fetchAiLiveDemandRate, normalizeRoleKey } = require('./engines/aiEngine');
 const {
@@ -661,12 +661,15 @@ app.get('/api/state', requireAuth, async (req, res) => {
         roleKey: workerRoleKey,
         assignedMachine,
         activeShift: state.activeShift || 'Day',
-        nextMachineNumber: Math.max(20, ...(state.machines || []).map((m, idx) => Number(m.machineNumber || idx + 1))) + 1,
+        fleetMeta: state.fleetMeta || { isCustom: false, modeLabel: 'Default Demo Data — Sample Fleet', machineCount: (state.machines || []).length },
+        nextMachineNumber: (state.machines || []).length + 1,
         machines: (state.machines || []).map((m, idx) => ({
           machineNumber: m.machineNumber || idx + 1,
           id: m.id,
           name: m.name,
           sector: m.sector,
+          processType: m.processType,
+          capabilities: m.capabilities || null,
           operationalStatus: m.operationalStatus,
           lastIssue: m.lastIssue || null,
           workloadUnits: m.workloadUnits,
@@ -711,6 +714,8 @@ app.get('/api/state', requireAuth, async (req, res) => {
       id: m.id,
       name: m.name,
       sector: m.sector,
+      processType: m.processType,
+      capabilities: m.capabilities || null,
       operationalStatus: m.operationalStatus,
       assignedWorkerCount: (m.assignedMembers || []).length,
       assignedMembers: m.assignedMembers || [],
@@ -734,6 +739,8 @@ app.get('/api/state', requireAuth, async (req, res) => {
     referenceTimeIso: state.referenceTimeIso,
     thresholds: state.thresholds,
     uploadedDatasetMeta: state.uploadedDatasetMeta,
+    fleetMeta: state.fleetMeta || { isCustom: false, modeLabel: 'Default Demo Data — Sample Fleet', machineCount: (state.machines || []).length },
+    companyIntegrations: state.companyIntegrations || [],
     sectors,
     machines: state.machines,
     records: state.records,
@@ -2278,6 +2285,174 @@ app.post('/api/dispatches/:id/reassign', requireAuth, requireRole('manager', 'su
   });
 
   res.json({ ok: true, dispatch });
+});
+
+// =========================================================================
+// CUSTOM MACHINE FLEET UPLOAD, DEMO RESET & LIVE PLANT INTEGRATION ONBOARDING
+// =========================================================================
+app.get('/api/fleet/template', requireAuth, (req, res) => {
+  const fmt = String(req.query.format || 'csv').toLowerCase();
+  if (fmt === 'json') {
+    const sample = parseMachineFleetFile(MACHINE_FLEET_TEMPLATE, 'custom_machine_fleet_template.csv');
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', 'attachment; filename="custom_machine_fleet_template.json"');
+    return res.send(JSON.stringify(sample.machines.map((m) => ({
+      'Machine ID': m.id,
+      'Machine Name': m.name,
+      'Type/Category': m.processType,
+      Sector: m.sector,
+      'Capacity/Load': `${m.capacityUnits}/${m.workloadUnits}`,
+      Status: m.operationalStatus,
+      'Assigned Workers': (m.assignedMembers || []).join(', '),
+      Capabilities: m.capabilities,
+    })), null, 2));
+  }
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="custom_machine_fleet_template.csv"');
+  return res.send(MACHINE_FLEET_TEMPLATE);
+});
+
+app.post('/api/fleet/upload', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const rawText = String(req.body?.rawText || req.body?.csvText || '');
+  const filename = String(req.body?.filename || 'custom_company_machines.csv').trim();
+  const parsed = parseMachineFleetFile(rawText, filename);
+  if (!parsed.ok) {
+    return res.status(400).json({ error: parsed.error });
+  }
+
+  const state = await store.getFactoryState(req.user.factory_code);
+  const now = new Date().toISOString();
+  const actor = req.user.full_name || req.user.email || req.user.employee_id || req.user.role;
+  state.machines = parsed.machines;
+  state.fleetMeta = {
+    isCustom: true,
+    modeLabel: 'Custom Company Fleet Active',
+    filename,
+    format: parsed.format,
+    machineCount: parsed.machines.length,
+    uploadedAt: now,
+    uploadedBy: actor,
+  };
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  state.managerNotifications.unshift({
+    id: `MNF-FLT-${Date.now().toString().slice(-5)}`,
+    type: 'CUSTOM_FLEET_ACTIVATED',
+    severity: 'Nominal',
+    title: `Custom Company Fleet Active: ${parsed.machines.length} Machines (${filename})`,
+    message: `${actor} replaced the sample fleet with ${parsed.machines.length} custom company machine(s) from "${filename}". All dashboards & AI Chatbot synced in real time.`,
+    verified: true,
+    createdAt: now,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'CUSTOM_FLEET_UPLOADED',
+    details: { filename, machineCount: parsed.machines.length, format: parsed.format },
+  });
+
+  return res.json({
+    ok: true,
+    fleetMeta: state.fleetMeta,
+    machinesCount: state.machines.length,
+    machines: state.machines,
+  });
+});
+
+app.post('/api/fleet/reset', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const state = await store.getFactoryState(req.user.factory_code);
+  const now = new Date().toISOString();
+  const defaults = getDefaultDemoMachines(req.user.factory_code);
+  state.machines = defaults;
+  state.fleetMeta = {
+    isCustom: false,
+    modeLabel: 'Default Demo Data — Sample Fleet',
+    filename: null,
+    machineCount: defaults.length,
+    uploadedAt: null,
+    uploadedBy: null,
+  };
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  state.managerNotifications.unshift({
+    id: `MNF-RST-${Date.now().toString().slice(-5)}`,
+    type: 'DEMO_FLEET_RESTORED',
+    severity: 'Nominal',
+    title: `Restored Default Demo Data — Sample Fleet (${defaults.length} Machines)`,
+    message: `${req.user.full_name} restored the default sample machine fleet (#1–#${defaults.length}).`,
+    verified: true,
+    createdAt: now,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'DEMO_FLEET_RESTORED',
+    details: { machineCount: defaults.length },
+  });
+
+  return res.json({ ok: true, fleetMeta: state.fleetMeta, machinesCount: defaults.length });
+});
+
+app.post('/api/integrations/submit', requireAuth, requireRole('manager', 'supervisor'), async (req, res) => {
+  const companyName = String(req.body?.companyName || '').trim();
+  const industryType = String(req.body?.industryType || '').trim();
+  const numberOfMachines = Number(req.body?.numberOfMachines || 0);
+  const capabilitiesSummary = String(req.body?.capabilitiesSummary || '').trim();
+  const telemetryApiLink = String(req.body?.telemetryApiLink || '').trim();
+  const contactEmail = String(req.body?.contactEmail || '').trim();
+
+  if (!companyName || !industryType || !Number.isFinite(numberOfMachines) || numberOfMachines < 1 || !capabilitiesSummary || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+    return res.status(400).json({
+      error: 'Company Name, Industry/Facility Type, Number of Machines (>=1), Machine Capabilities Summary, and a valid Contact Email are required.',
+    });
+  }
+
+  const state = await store.getFactoryState(req.user.factory_code);
+  if (!Array.isArray(state.companyIntegrations)) state.companyIntegrations = [];
+  const now = new Date().toISOString();
+  const submission = {
+    integrationId: `INT-${Date.now().toString().slice(-5)}`,
+    factoryCode: req.user.factory_code,
+    companyName,
+    industryType,
+    numberOfMachines: Math.round(numberOfMachines),
+    capabilitiesSummary,
+    telemetryApiLink: telemetryApiLink || 'Pending API/Sheet Connection',
+    contactEmail,
+    submittedBy: req.user.full_name || req.user.email || req.user.role,
+    status: 'Submitted & Active for Continuous AI Sync',
+    submittedAt: now,
+  };
+  state.companyIntegrations.unshift(submission);
+
+  if (!Array.isArray(state.managerNotifications)) state.managerNotifications = [];
+  state.managerNotifications.unshift({
+    id: `MNF-INT-${Date.now().toString().slice(-5)}`,
+    type: 'COMPANY_INTEGRATION_SUBMITTED',
+    severity: 'Nominal',
+    title: `Real-Time Plant Integration Submitted: ${companyName}`,
+    message: `${submission.submittedBy} submitted ${submission.numberOfMachines} machines (${industryType}) for continuous FactoryGuard AI inventory & telemetry management.`,
+    verified: true,
+    createdAt: now,
+  });
+
+  await store.saveFactoryState(req.user.factory_code, state);
+  await store.appendAuditLog({
+    factoryCode: req.user.factory_code,
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    actorLabel: req.user.email || req.user.employee_id,
+    eventType: 'COMPANY_INTEGRATION_SUBMITTED',
+    details: { integrationId: submission.integrationId, companyName, numberOfMachines: submission.numberOfMachines },
+  });
+
+  return res.status(201).json({ ok: true, integration: submission, totalSubmissions: state.companyIntegrations.length });
 });
 
 app.use(express.static(path.join(ROOT_DIR, 'public')));
